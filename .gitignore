@@ -1,0 +1,8 @@
+.DS_Store
+*.bak
+*.bak-*
+*.bin.bak
+build/
+.build/
+IDEAS.md
+extensions.md

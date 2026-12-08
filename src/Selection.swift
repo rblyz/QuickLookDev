@@ -1,0 +1,155 @@
+import Cocoa
+
+// MARK: - Compiled Finder-selection script (compiled once)
+
+// pollerQueue only (NSAppleScript isn't thread-safe; the queue is serial).
+// The timeout: a hung Finder would hold the poller for AppleScript's default 2 minutes.
+nonisolated(unsafe) let finderSelectionScript: NSAppleScript? = NSAppleScript(source: """
+with timeout of 3 seconds
+    tell application "Finder"
+        set sel to selection
+        if (count of sel) = 0 then return ""
+        set paths to {}
+        repeat with f in sel
+            set end of paths to POSIX path of (f as alias)
+        end repeat
+        set AppleScript's text item delimiters to linefeed
+        return paths as text
+    end tell
+end timeout
+""")
+
+/// SYNCHRONOUS. Call ONLY from the poller queue, NEVER from the tap callback. Accessibility first,
+/// AppleScript when AX has no answer. nil = could NOT read (Finder busy/timeout) → keep what the panel
+/// shows, don't collapse the panel. [] = reliably EMPTY selection → close, like native QL.
+func fetchFinderSelectionPaths() -> [String]? {
+    if let paths = finderSelectionViaAX() { return paths }
+    guard let script = finderSelectionScript else { return nil }
+    var error: NSDictionary?
+    let result = script.executeAndReturnError(&error)
+    if let error = error {
+        // "Finder is busy" — transient, the poller retries after kPollInterval; don't spam the log.
+        // The number only: Finder's messages quote file names, and logs get pasted into issues.
+        let msg = (error[NSAppleScript.errorMessage] as? String) ?? ""
+        if !msg.contains("is busy") {
+            log("Finder AppleScript error \((error[NSAppleScript.errorNumber] as? Int) ?? 0)")
+        }
+        return nil   // transient failure ≠ empty selection
+    }
+    let text = result.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if text.isEmpty { return [] }
+    // A folder's POSIX path ends in "/", AX's (URL.path) doesn't: one spelling, or the same selection read both ways
+    // compares unequal (lastShown, the folder-size cache) and nested items aren't seen as nested (previewTarget).
+    return text.components(separatedBy: "\n").filter { !$0.isEmpty }
+        .map { $0 != "/" && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+}
+
+/// One AX attribute; nil if the element has none or didn't answer.
+func axAttr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+
+func finderPID() -> pid_t? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: kFinderBundleID).first?.processIdentifier
+}
+
+/// The selection of Finder's FOCUSED file view, via Accessibility: each selected row / item carries its file
+/// as AXURL (a file-reference URL). ~5–8 ms, no Apple Event, no `as alias` (which fails on some Desktop
+/// items). nil = no answer: focus off a file view (sidebar, search field), nothing selected, Finder busy →
+/// the caller asks AppleScript. The focused element, not a search of the window: the sidebar and every
+/// column of column view hold a selection of their own.
+func finderSelectionViaAX() -> [String]? {
+    guard let pid = finderPID() else { return nil }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, kAXTimeout)   // a hung Finder must not hold the poller for AX's ~6 s
+    guard let focused = axAttr(app, kAXFocusedUIElementAttribute) else { return nil }
+    let view = focused as! AXUIElement
+    let items = (axAttr(view, kAXSelectedRowsAttribute) ?? axAttr(view, kAXSelectedChildrenAttribute)) as? [AXUIElement] ?? []
+    let paths = items.compactMap { axFileURL($0)?.path }
+    return paths.isEmpty ? nil : paths
+}
+
+/// An item's file: its own AXURL or the first among its descendants (list row → cell → name field).
+private func axFileURL(_ element: AXUIElement, depth: Int = 0) -> URL? {
+    if let url = axAttr(element, kAXURLAttribute) as? URL { return (url as NSURL).filePathURL }
+    guard depth < 3, let kids = axAttr(element, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+    return kids.lazy.compactMap { axFileURL($0, depth: depth + 1) }.first
+}
+
+// MARK: - Following the selection (only while the panel is on screen)
+
+let pollerQueue = DispatchQueue(label: "qldev.selection-poller")
+
+// The observer exists only while the panel is on screen, so a relaunched Finder is picked up on the next open.
+@MainActor private var finderObserver: AXObserver?
+
+/// Main. On: Finder's selection / focus changes (mouse, arrows, type-to-select) schedule a refresh at once,
+/// instead of waiting for the next poll. Off: the observer goes.
+@MainActor func observeFinderSelection(_ on: Bool) {
+    if let old = finderObserver {
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old), .commonModes)
+        finderObserver = nil
+    }
+    guard on, let pid = finderPID() else { return }
+    var created: AXObserver?
+    // Its source is on the main run loop → the callback runs on main.
+    guard AXObserverCreate(pid, { _, _, _, _ in MainActor.assumeIsolated { scheduleRefresh() } }, &created) == .success,
+          let observer = created else { return }
+    let app = AXUIElementCreateApplication(pid)
+    // Icon view sends 2–3 per change; scheduleRefresh's debounce folds them into one read.
+    for note in [kAXSelectedRowsChangedNotification, kAXSelectedChildrenChangedNotification,
+                 kAXFocusedUIElementChangedNotification] {
+        AXObserverAddNotification(observer, app, note as CFString, nil)
+    }
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    finderObserver = observer
+}
+
+/// Read the selection and make the panel follow it. Runs on pollerQueue — after an AX notification
+/// (debounced), an arrow key, or the safety-net poll; followSelection is a no-op if it's the same file.
+func pollSelection() {
+    // nil = Finder didn't read (busy/timeout): keep the panel as is, do NOT collapse it.
+    guard let paths = fetchFinderSelectionPaths() else { return }
+    let target = previewTarget(paths)
+    DispatchQueue.main.async { followSelection(target) }
+}
+
+/// What the panel shows for a selection: several plain folders → all of them (one card, summed);
+/// anything else → the first item. Off-main: classifying a big selection stats every item.
+/// Items inside another selected item drop first: list view's Cmd+A also selects expanded folders' contents.
+/// Runs on every poll: a selection that isn't all folders stops at its first file.
+func previewTarget(_ selection: [String]) -> [String] {
+    guard selection.count > 1 else { return selection }
+    let selected = Set(selection)
+    var roots: [String] = []
+    for path in selection where !insideSelected(path, selected) {
+        guard isPlainFolder(path) else { return [selection[0]] }
+        roots.append(path)
+    }
+    return roots.count > 1 ? roots : [selection[0]]
+}
+
+/// Some folder above `path`, "/" included, is in `selected`.
+private func insideSelected(_ path: String, _ selected: Set<String>) -> Bool {
+    var dir = path
+    while dir != "/", !dir.isEmpty {
+        dir = (dir as NSString).deletingLastPathComponent
+        if selected.contains(dir) { return true }
+    }
+    return false
+}
+
+/// Track whether Finder is frontmost (the key tap acts only there) and close the panel on leaving it.
+func observeFrontmostApp() {
+    NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didActivateApplicationNotification,
+        object: nil, queue: nil
+    ) { note in
+        let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard let bid = app?.bundleIdentifier else { return }
+        tapState.withLock { $0.finderFrontmost = bid == kFinderBundleID }
+        // Left Finder for another app — close the panel (or cancel an open in flight), like native QL.
+        if bid != kFinderBundleID { closePanel() }
+    }
+}
