@@ -43,6 +43,8 @@ build() {
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <!-- A background agent: no Dock icon, no menu bar -->
     <key>LSUIElement</key><true/>
+    <!-- Without it macOS refuses every Apple Event without asking: the Finder-selection fallback (Selection.swift) -->
+    <key>NSAppleEventsUsageDescription</key><string>QuickLookDev asks Finder for the selected files when Accessibility cannot name them, as with a file an editor has just saved.</string>
 </dict>
 </plist>
 INFOEOF

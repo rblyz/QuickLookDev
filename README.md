@@ -114,7 +114,9 @@ installed parts live: [docs/files-and-layout.md](docs/files-and-layout.md).
   view; verified in icon, list, column and gallery views, the Desktop, a second
   tab, search results and when switching between Finder windows. Elsewhere an
   item may not expose its file to AX — then the AppleScript fallback answers,
-  untested there too.
+  untested there too. A file an editor has just saved by replacing it (TextMate,
+  atomic writes) is one such item: Finder's AX names the deleted original until
+  it rebuilds the row, and the fallback answers (verified in list view).
 - Not sandboxed, not notarized, no App Store distribution. It's a local developer
   tool that needs Accessibility rights.
 
@@ -132,6 +134,10 @@ After installing:
 1. macOS asks once for Accessibility: **System Settings → Privacy & Security → Accessibility →
    QuickLookDev**, turn it on.
 2. That's it: the daemon waits for the grant and starts within a couple of seconds.
+3. The first time Accessibility can't name the selected file (one an editor has just saved), macOS asks to let
+   QuickLookDev control Finder: **Allow**, then press Space again (the press that raised the dialog opens nothing;
+   other files keep opening while it waits). Refused, such files don't open until it is turned on in
+   **System Settings → Privacy & Security → Automation → QuickLookDev → Finder**.
 
 It installs as `/Applications/QuickLookDev.app` — a background agent with no Dock icon, so the
 Accessibility list and Activity Monitor show it by name and icon; the process is `qldev`.
@@ -273,13 +279,14 @@ On the first build after this, macOS asks for your login keychain password on be
 
 A self-signed cert doesn't pass policy trust (`find-identity -p codesigning` won't
 list it — that's normal), but `codesign` still signs with it and TCC matches by the
-designated requirement. Grant Accessibility once and rebuilds keep the grant.
+designated requirement. Grant Accessibility (and Finder Automation) once and rebuilds keep the grant.
 
 ## Requirements
 
 - macOS 15+ (tested on Tahoe 26.7)
 - Xcode Command Line Tools (Swift 6)
 - Accessibility permission for QuickLookDev
+- Automation permission for QuickLookDev → Finder (asked on first need)
 
 No external apps or dependencies — everything is bundled.
 

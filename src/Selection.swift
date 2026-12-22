@@ -4,19 +4,18 @@ import Cocoa
 
 // pollerQueue only (NSAppleScript isn't thread-safe; the queue is serial).
 // The timeout: a hung Finder would hold the poller for AppleScript's default 2 minutes.
+// `as alias list`: one Apple Event for the whole selection — an `as alias` per item took 4 s for 300 files.
 nonisolated(unsafe) let finderSelectionScript: NSAppleScript? = NSAppleScript(source: """
 with timeout of 3 seconds
-    tell application "Finder"
-        set sel to selection
-        if (count of sel) = 0 then return ""
-        set paths to {}
-        repeat with f in sel
-            set end of paths to POSIX path of (f as alias)
-        end repeat
-        set AppleScript's text item delimiters to linefeed
-        return paths as text
-    end tell
+    tell application "Finder" to set sel to selection as alias list
 end timeout
+if (count of sel) = 0 then return ""
+set paths to {}
+repeat with f in sel
+    set end of paths to POSIX path of f
+end repeat
+set AppleScript's text item delimiters to linefeed
+return paths as text
 """)
 
 /// SYNCHRONOUS. Call ONLY from the poller queue, NEVER from the tap callback. Accessibility first,
@@ -24,16 +23,18 @@ end timeout
 /// shows, don't collapse the panel. [] = reliably EMPTY selection → close, like native QL.
 func fetchFinderSelectionPaths() -> [String]? {
     if let paths = finderSelectionViaAX() { return paths }
-    guard let script = finderSelectionScript else { return nil }
+    guard let script = finderSelectionScript, finderAutomationAllowed() else { return nil }
     var error: NSDictionary?
     let result = script.executeAndReturnError(&error)
     if let error = error {
         // "Finder is busy" — transient, the poller retries after kPollInterval; don't spam the log.
         // The number only: Finder's messages quote file names, and logs get pasted into issues.
         let msg = (error[NSAppleScript.errorMessage] as? String) ?? ""
+        let number = (error[NSAppleScript.errorNumber] as? Int) ?? 0
         if !msg.contains("is busy") {
-            log("Finder AppleScript error \((error[NSAppleScript.errorNumber] as? Int) ?? 0)")
+            log("Finder AppleScript error \(number)")
         }
+        if number == errAEEventNotPermitted { finderAutomationGranted = false }   // turned off in System Settings
         return nil   // transient failure ≠ empty selection
     }
     let text = result.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -42,6 +43,32 @@ func fetchFinderSelectionPaths() -> [String]? {
     // compares unequal (lastShown, the folder-size cache) and nested items aren't seen as nested (previewTarget).
     return text.components(separatedBy: "\n").filter { !$0.isEmpty }
         .map { $0 != "/" && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+}
+
+// pollerQueue only. Granted is remembered: the check costs ~30 ms on every fallback read.
+nonisolated(unsafe) private var finderAutomationGranted = false
+nonisolated(unsafe) private var finderAutomationAsking = false
+
+/// Asked outside the script: its 3 s timeout cuts the consent dialog short, which macOS counts as a refusal.
+private func finderAutomationStatus(ask: Bool) -> OSStatus {
+    AEDeterminePermissionToAutomateTarget(NSAppleEventDescriptor(bundleIdentifier: kFinderBundleID).aeDesc,
+                                          AEEventClass(typeWildCard), AEEventID(typeWildCard), ask)
+}
+
+/// Not asked yet → the dialog goes up off the poller and this read gives up: on the poller every open would wait for the answer.
+private func finderAutomationAllowed() -> Bool {
+    if finderAutomationGranted { return true }
+    let status = finderAutomationStatus(ask: false)
+    if status == OSStatus(errAEEventWouldRequireUserConsent) {
+        if !finderAutomationAsking {
+            finderAutomationAsking = true
+            DispatchQueue.global().async { _ = finderAutomationStatus(ask: true); pollerQueue.async { finderAutomationAsking = false } }
+        }
+        return false
+    }
+    finderAutomationGranted = status == noErr
+    if !finderAutomationGranted { log("Finder Automation not allowed (\(status)): System Settings → Privacy & Security → Automation") }
+    return finderAutomationGranted
 }
 
 /// One AX attribute; nil if the element has none or didn't answer.
@@ -56,9 +83,9 @@ func finderPID() -> pid_t? {
 
 /// The selection of Finder's FOCUSED file view, via Accessibility: each selected row / item carries its file
 /// as AXURL (a file-reference URL). ~5–8 ms, no Apple Event, no `as alias` (which fails on some Desktop
-/// items). nil = no answer: focus off a file view (sidebar, search field), nothing selected, Finder busy →
-/// the caller asks AppleScript. The focused element, not a search of the window: the sidebar and every
-/// column of column view hold a selection of their own.
+/// items). nil = no answer: focus off a file view (sidebar, search field), nothing selected, Finder busy,
+/// an item whose file AX can't name → the caller asks AppleScript. The focused element, not a search of
+/// the window: the sidebar and every column of column view hold a selection of their own.
 func finderSelectionViaAX() -> [String]? {
     guard let pid = finderPID() else { return nil }
     let app = AXUIElementCreateApplication(pid)
@@ -67,7 +94,8 @@ func finderSelectionViaAX() -> [String]? {
     let view = focused as! AXUIElement
     let items = (axAttr(view, kAXSelectedRowsAttribute) ?? axAttr(view, kAXSelectedChildrenAttribute)) as? [AXUIElement] ?? []
     let paths = items.compactMap { axFileURL($0)?.path }
-    return paths.isEmpty ? nil : paths
+    // A file an editor saved by replacing it has an unresolvable AXURL: dropping it alone would show its neighbour.
+    return paths.isEmpty || paths.count < items.count ? nil : paths
 }
 
 /// An item's file: its own AXURL or the first among its descendants (list row → cell → name field).

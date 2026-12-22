@@ -86,7 +86,9 @@ Checked on screen: a junk `.pdf`, a junk `.xlsx` and a truncated `.xlsx` end on 
 - A modifier key is held with the space.
 - The daemon is not running, or macOS has no Accessibility permission for QuickLookDev.
 
-With nothing selected in Finder the space is swallowed and nothing opens.
+With nothing selected in Finder the space is swallowed and nothing opens. The same when Accessibility
+can't name the selected file (one an editor has just saved by replacing it) and QuickLookDev may not
+control Finder (Automation).
 
 ## 5. Where things live
 
@@ -103,6 +105,7 @@ With nothing selected in Finder the space is swallowed and nothing opens.
 | crash reports (system folder, cleaned by macOS) | `~/Library/Logs/DiagnosticReports/qldev-*.ips` |
 | code-signing identity that keeps the Accessibility grant across rebuilds | `qldev-sign` in the login keychain |
 | Accessibility grant | System Settings → Privacy & Security → Accessibility → QuickLookDev |
+| Automation grant (the AppleScript fallback for the Finder selection) | System Settings → Privacy & Security → Automation → QuickLookDev → Finder |
 
 Nothing else is installed: no kernel extension, no Quick Look plug-in, no helper app.
 
