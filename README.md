@@ -118,6 +118,9 @@ installed parts live: [docs/files-and-layout.md](docs/files-and-layout.md).
   44 archives · 78 other`), the size summed like a folder's, the dates from
   oldest to newest. All of Downloads (363 items) shows in 0.9 s: reading each
   selected item from Finder costs ~1.5 ms; the same selection again opens at once.
+  Icon and gallery views show Accessibility only the items on screen (27 of 300
+  after `Cmd+A`), so there several selected items are read through AppleScript
+  instead: exact, ~5 ms an item (300 files in 0.6–1.9 s), a lone item stays instant.
 - **Not verified: the selection in Recents and in Finder windows on another
   Space.** The selection is read through Accessibility from the focused file
   view; verified in icon, list, column and gallery views, the Desktop, a second

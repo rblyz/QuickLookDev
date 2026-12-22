@@ -21,8 +21,9 @@ return paths as text
 /// SYNCHRONOUS. Call ONLY from the poller queue, NEVER from the tap callback. Accessibility first,
 /// AppleScript when AX has no answer. nil = could NOT read (Finder busy/timeout) → keep what the panel
 /// shows, don't collapse the panel. [] = reliably EMPTY selection → close, like native QL.
-func fetchFinderSelectionPaths() -> [String]? {
-    if let paths = finderSelectionViaAX() { return paths }
+func fetchFinderSelectionPaths(timerPoll: Bool = false) -> [String]? {
+    let ax = finderSelectionViaAX(timerPoll: timerPoll)
+    if let paths = ax?.paths { return paths }
     guard let script = finderSelectionScript, finderAutomationAllowed() else { return nil }
     var error: NSDictionary?
     let result = script.executeAndReturnError(&error)
@@ -41,8 +42,10 @@ func fetchFinderSelectionPaths() -> [String]? {
     if text.isEmpty { return [] }
     // A folder's POSIX path ends in "/", AX's (URL.path) doesn't: one spelling, or the same selection read both ways
     // compares unequal (lastShown, the folder-size cache) and nested items aren't seen as nested (previewTarget).
-    return text.components(separatedBy: "\n").filter { !$0.isEmpty }
+    let paths = text.components(separatedBy: "\n").filter { !$0.isEmpty }
         .map { $0 != "/" && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+    if let items = ax?.items { lastAXRead = (items, paths, false) }   // AX saw it in part: kept for the timer's polls of the same items
+    return paths
 }
 
 // pollerQueue only. Granted is remembered: the check costs ~30 ms on every fallback read.
@@ -83,28 +86,59 @@ func finderPID() -> pid_t? {
 
 /// The selection of Finder's FOCUSED file view, via Accessibility: each selected row / item carries its file
 /// as AXURL (a file-reference URL). ~5–8 ms, no Apple Event, no `as alias` (which fails on some Desktop
-/// items). nil = no answer: focus off a file view (sidebar, search field), nothing selected, Finder busy,
-/// an item whose file AX can't name → the caller asks AppleScript. The focused element, not a search of
+/// items). nil = no answer: focus off a file view (sidebar, search field), nothing selected, Finder busy.
+/// paths nil = AX can't name every selected item → the caller asks AppleScript. The focused element, not a search of
 /// the window: the sidebar and every column of column view hold a selection of their own.
-func finderSelectionViaAX() -> [String]? {
+func finderSelectionViaAX(timerPoll: Bool) -> (items: [AXUIElement], paths: [String]?)? {
     guard let pid = finderPID() else { return nil }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, kAXTimeout)   // a hung Finder must not hold the poller for AX's ~6 s
     guard let focused = axAttr(app, kAXFocusedUIElementAttribute) else { return nil }
     let view = focused as! AXUIElement
     let items = (axAttr(view, kAXSelectedRowsAttribute) ?? axAttr(view, kAXSelectedChildrenAttribute)) as? [AXUIElement] ?? []
-    if items.count > kBrowseLimit, items == lastAXRead.items, lastAXRead.paths.allSatisfy({ access($0, F_OK) == 0 }) {
-        return lastAXRead.paths
+    guard !items.isEmpty else { return nil }
+    let kept = lastAXRead
+    if items == kept.items, kept.whole ? items.count > kBrowseLimit : timerPoll, kept.paths.allSatisfy({ access($0, F_OK) == 0 }) {
+        return (items, kept.paths)
     }
+    // Icon and gallery views make elements of on-screen items only (AX saw 27 of 300 after Cmd+A): AX answers there for a lone item.
+    let virtual = virtualSection(view, items[0])
+    if let section = virtual, items.count > 1 || neighbourSelected(view, section, items[0]) { return (items, nil) }
     let paths = items.compactMap { axFileURL($0)?.path }
     // A file an editor saved by replacing it has an unresolvable AXURL: dropping it alone would show its neighbour.
-    guard !paths.isEmpty, paths.count == items.count else { return nil }
-    lastAXRead = (items, paths)
-    return paths
+    guard paths.count == items.count else { return (items, nil) }
+    lastAXRead = (items, paths, virtual == nil)
+    return (items, paths)
 }
 
-// pollerQueue only. A big selection polled unchanged skips resolving its rows (~1 ms each); a small one re-reads, catching renames.
-nonisolated(unsafe) private var lastAXRead: (items: [AXUIElement], paths: [String]) = ([], [])
+// pollerQueue only. AX's whole read of a big selection serves any read of the same rows; one keyed by its on-screen part, timer polls only.
+nonisolated(unsafe) private var lastAXRead: (items: [AXUIElement], paths: [String], whole: Bool) = ([], [], true)
+
+/// The item's list when it is an icon or gallery view's, holding fewer elements than items; nil for list and column views, small folders.
+private func virtualSection(_ view: AXUIElement, _ item: AXUIElement) -> AXUIElement? {
+    guard axAttr(view, kAXRoleAttribute) as? String == kAXListRole, let parent = axAttr(item, kAXParentAttribute) else { return nil }
+    let section = parent as! AXUIElement
+    return [section, view].contains { list in
+        var total: CFIndex = 0
+        return AXUIElementGetAttributeValueCount(list, kAXChildrenAttribute as CFString, &total) == .success
+            && ((axAttr(list, kAXChildrenAttribute) as? [AXUIElement])?.count ?? 0) < total
+    } ? section : nil
+}
+
+/// A lone item's neighbour is selected too: the selection may run off screen (groups: assumed). A Cmd-click far off screen still escapes.
+private func neighbourSelected(_ view: AXUIElement, _ section: AXUIElement, _ item: AXUIElement) -> Bool {
+    var sections: CFIndex = 0
+    AXUIElementGetAttributeValueCount(view, kAXChildrenAttribute as CFString, &sections)
+    guard sections <= 1, let i = axAttr(item, kAXIndexAttribute) as? Int else { return true }
+    return [i - 1, i + 1].contains { n in
+        // A ranged read reaches an off-screen item without scrolling (its sibling attributes scroll the window to it).
+        var one: CFArray?
+        guard n >= 0, AXUIElementCopyAttributeValues(section, kAXChildrenAttribute as CFString, n, 1, &one) == .success,
+              let neighbour = (one as? [AXUIElement])?.first,
+              let image = (axAttr(neighbour, kAXChildrenAttribute) as? [AXUIElement])?.first else { return false }   // no image: not an item
+        return (axAttr(image, kAXSelectedAttribute) as? Bool) ?? true   // unreadable (Finder's first item off screen): assume selected
+    }
+}
 
 /// An item's file: its own AXURL or the first among its descendants (list row → cell → name field).
 /// Both attributes in one call and a plain loop: a lazy `.first` read the found branch twice per level — 300 rows took 1.1 s, now 0.35 s.
@@ -149,9 +183,9 @@ let pollerQueue = DispatchQueue(label: "qldev.selection-poller")
 
 /// Read the selection and make the panel follow it. Runs on pollerQueue — after an AX notification
 /// (debounced), an arrow key, or the safety-net poll; followSelection is a no-op if it's the same file.
-func pollSelection() {
+func pollSelection(timerPoll: Bool = false) {
     // nil = Finder didn't read (busy/timeout): keep the panel as is, do NOT collapse it.
-    guard let paths = fetchFinderSelectionPaths() else { return }
+    guard let paths = fetchFinderSelectionPaths(timerPoll: timerPoll) else { return }
     let target = previewTarget(paths)
     DispatchQueue.main.async { followSelection(target) }
 }

@@ -77,7 +77,7 @@ func closePanel() {
     if live {
         let timer = DispatchSource.makeTimerSource(queue: pollerQueue)
         timer.schedule(deadline: .now() + kPollInterval, repeating: kPollInterval)
-        timer.setEventHandler(handler: pollSelection)
+        timer.setEventHandler { @Sendable in pollSelection(timerPoll: true) }   // not main's: it runs on pollerQueue (a main-isolated closure traps there)
         timer.resume()
         pollerTimer = timer
     } else {
