@@ -219,6 +219,7 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
         }
         // Arrow keys page through Finder, panel follows.
         if kArrowKeys.contains(keycode) && noModifiers {
+            pollerQueue.async { arrowMovedSelection = true }   // queued before the refresh's read, on the same serial queue
             DispatchQueue.main.async { scheduleRefresh() }
             return Unmanaged.passUnretained(event)
         }

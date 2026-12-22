@@ -120,7 +120,9 @@ installed parts live: [docs/files-and-layout.md](docs/files-and-layout.md).
   selected item from Finder costs ~1.5 ms; the same selection again opens at once.
   Icon and gallery views show Accessibility only the items on screen (27 of 300
   after `Cmd+A`), so there several selected items are read through AppleScript
-  instead: exact, ~5 ms an item (300 files in 0.6–1.9 s), a lone item stays instant.
+  instead: exact, ~5 ms an item (300 files in 0.6–1.9 s). A lone item is AX's only
+  right after a plain arrow key (it leaves exactly one selected): stepping stays as
+  fast as in list view, Space or a click costs AppleScript's ~70 ms.
 - **Not verified: the selection in Recents and in Finder windows on another
   Space.** The selection is read through Accessibility from the focused file
   view; verified in icon, list, column and gallery views, the Desktop, a second

@@ -97,46 +97,35 @@ func finderSelectionViaAX(timerPoll: Bool) -> (items: [AXUIElement], paths: [Str
     let view = focused as! AXUIElement
     let items = (axAttr(view, kAXSelectedRowsAttribute) ?? axAttr(view, kAXSelectedChildrenAttribute)) as? [AXUIElement] ?? []
     guard !items.isEmpty else { return nil }
+    let afterArrow = arrowMovedSelection
+    arrowMovedSelection = false
     let kept = lastAXRead
     if items == kept.items, kept.whole ? items.count > kBrowseLimit : timerPoll, kept.paths.allSatisfy({ access($0, F_OK) == 0 }) {
         return (items, kept.paths)
     }
-    // Icon and gallery views make elements of on-screen items only (AX saw 27 of 300 after Cmd+A): AX answers there for a lone item.
-    let virtual = virtualSection(view, items[0])
-    if let section = virtual, items.count > 1 || neighbourSelected(view, section, items[0]) { return (items, nil) }
+    // Icon and gallery views make elements of on-screen items only (AX saw 27 of 300 after Cmd+A): there AX answers only after an arrow.
+    let virtual = isVirtualView(view, items[0])
+    if virtual, items.count > 1 || !afterArrow { return (items, nil) }
     let paths = items.compactMap { axFileURL($0)?.path }
     // A file an editor saved by replacing it has an unresolvable AXURL: dropping it alone would show its neighbour.
     guard paths.count == items.count else { return (items, nil) }
-    lastAXRead = (items, paths, virtual == nil)
+    lastAXRead = (items, paths, !virtual)
     return (items, paths)
 }
 
 // pollerQueue only. AX's whole read of a big selection serves any read of the same rows; one keyed by its on-screen part, timer polls only.
 nonisolated(unsafe) private var lastAXRead: (items: [AXUIElement], paths: [String], whole: Bool) = ([], [], true)
 
-/// The item's list when it is an icon or gallery view's, holding fewer elements than items; nil for list and column views, small folders.
-private func virtualSection(_ view: AXUIElement, _ item: AXUIElement) -> AXUIElement? {
-    guard axAttr(view, kAXRoleAttribute) as? String == kAXListRole, let parent = axAttr(item, kAXParentAttribute) else { return nil }
-    let section = parent as! AXUIElement
-    return [section, view].contains { list in
+// pollerQueue only, set by the tap: a plain arrow leaves exactly one item selected, so the read it causes needs no AppleScript.
+nonisolated(unsafe) var arrowMovedSelection = false
+
+/// An icon or gallery view, holding fewer elements than items (an off-screen Cmd-click is invisible to AX); not list or column view, a small folder.
+private func isVirtualView(_ view: AXUIElement, _ item: AXUIElement) -> Bool {
+    guard axAttr(view, kAXRoleAttribute) as? String == kAXListRole, let section = axAttr(item, kAXParentAttribute) else { return false }
+    return [section as! AXUIElement, view].contains { list in
         var total: CFIndex = 0
         return AXUIElementGetAttributeValueCount(list, kAXChildrenAttribute as CFString, &total) == .success
             && ((axAttr(list, kAXChildrenAttribute) as? [AXUIElement])?.count ?? 0) < total
-    } ? section : nil
-}
-
-/// A lone item's neighbour is selected too: the selection may run off screen (groups: assumed). A Cmd-click far off screen still escapes.
-private func neighbourSelected(_ view: AXUIElement, _ section: AXUIElement, _ item: AXUIElement) -> Bool {
-    var sections: CFIndex = 0
-    AXUIElementGetAttributeValueCount(view, kAXChildrenAttribute as CFString, &sections)
-    guard sections <= 1, let i = axAttr(item, kAXIndexAttribute) as? Int else { return true }
-    return [i - 1, i + 1].contains { n in
-        // A ranged read reaches an off-screen item without scrolling (its sibling attributes scroll the window to it).
-        var one: CFArray?
-        guard n >= 0, AXUIElementCopyAttributeValues(section, kAXChildrenAttribute as CFString, n, 1, &one) == .success,
-              let neighbour = (one as? [AXUIElement])?.first,
-              let image = (axAttr(neighbour, kAXChildrenAttribute) as? [AXUIElement])?.first else { return false }   // no image: not an item
-        return (axAttr(image, kAXSelectedAttribute) as? Bool) ?? true   // unreadable (Finder's first item off screen): assume selected
     }
 }
 
