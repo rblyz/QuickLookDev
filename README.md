@@ -12,7 +12,8 @@ was to stop relying on native Quick Look and render everything ourselves.
 syntax highlighting + line numbers, documents get real pages, spreadsheets get a
 grid, archives get a file tree, presentations get laid-out slides — and the text
 stays **selectable and copyable** everywhere. Finder never loses focus, arrow
-keys keep navigating the file list, and the panel follows along seamlessly.
+keys keep navigating the file list, and the panel follows along seamlessly;
+with a few files selected, `←`/`→` page through just those.
 
 **How it compares:** [QuickLookDev vs. stock Quick Look](docs/vs-quick-look.md) — what macOS
 shows as a bare icon, raw text or mojibake, and what QuickLookDev shows instead.
@@ -107,8 +108,16 @@ installed parts live: [docs/files-and-layout.md](docs/files-and-layout.md).
   and size summed over all of them (a hard link shared between them counts
   once), no date. Anything selected inside a selected folder — list view's
   `Cmd+A` also selects the contents of expanded folders — is already part of it
-  and doesn't count again. A selection that mixes folders and files shows the
-  first item, as before.
+  and doesn't count again.
+- **A few files selected → page through them.** Up to 10 files (no folders):
+  the first one, `←`/`→` go through the selected ones only (round the ends), the
+  title says `2 of 5 · name`. Finder's selection stays as it is; `↑`/`↓` are
+  Finder's and move it.
+- **More files, or files with folders → one card counting them.** `327 files,
+  36 folders`, the four biggest kinds (`81 text files · 63 PDFs · 61 images ·
+  44 archives · 78 other`), the size summed like a folder's, the dates from
+  oldest to newest. All of Downloads (363 items) shows in 0.9 s: reading each
+  selected item from Finder costs ~1.5 ms; the same selection again opens at once.
 - **Not verified: the selection in Recents and in Finder windows on another
   Space.** The selection is read through Accessibility from the focused file
   view; verified in icon, list, column and gallery views, the Desktop, a second
@@ -168,7 +177,7 @@ overlay on top of it.
 2. The dispatcher picks a host by file type (see the table above).
 3. The panel is shown via `orderFrontRegardless()` — **without activating** the
    process: Finder keeps focus, arrow keys navigate the file list, and the panel
-   follows. The panel is **never key** — so the spacebar and arrows are always
+   follows (paging through a few selected files, the tap keeps `←`/`→`). The panel is **never key** — so the spacebar and arrows are always
    ours, while text selection is done with the mouse or `Cmd+A`, and `Cmd+C`
    copies through a bridge — both only with the cursor over a text/PDF preview
    or an image with recognised text (over a native Quick Look preview of a text

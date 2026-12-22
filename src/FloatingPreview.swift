@@ -340,16 +340,39 @@ import WebKit
         return loadGen.withLock { $0 &+= 1; return $0 }
     }
 
-    /// A previewTarget: one file, or several folders summed on one card.
-    func present(_ target: [String]) {
-        guard target.count > 1 else { return present(sourcePath: target[0]) }
-        supersede(target.joined(separator: "\n"))
-        panel.title = "\(target.count) folders"
+    /// The files ←/→ page through and the one on screen; empty unless a few files are selected.
+    private var browseList: [String] = []
+    private var browseIndex = 0
+
+    func present(_ target: PreviewTarget) {
+        browseList = []
+        if case .browse(let files) = target {
+            browseIndex = files.firstIndex(of: currentSourcePath) ?? 0   // the selection grew or shrank around the file on screen
+            browseList = files
+        }
+        let browsing = !browseList.isEmpty
+        tapState.withLock { $0.browsing = browsing }
+        let paths: [String]
+        switch target {
+        case .single(let path): return present(sourcePath: path)
+        case .browse: return present(sourcePath: browseList[browseIndex])
+        case .folders(let p), .summary(let p): paths = p
+        }
+        supersede(paths.joined(separator: "\n"))
+        if case .folders = target { panel.title = "\(paths.count) folders" } else { panel.title = "\(paths.count) items" }
         toolbar.clear()   // Open / Copy act on one file
         fitPanel(to: InfoCardHost.cardSize)
         provenanceVC.isHidden = true
         mount(infoCardHost)
-        infoCardHost.load(target.map { URL(fileURLWithPath: $0) })
+        let urls = paths.map { URL(fileURLWithPath: $0) }
+        if case .folders = target { infoCardHost.load(urls) } else { infoCardHost.summarize(urls) }
+    }
+
+    /// ←/→ over a browse selection: the next / previous file, round the ends like native QL.
+    func browse(by step: Int) {
+        guard browseList.count > 1 else { return }
+        browseIndex = (browseIndex + step + browseList.count) % browseList.count
+        present(sourcePath: browseList[browseIndex])
     }
 
     /// Dispatcher by file type. Each host reads sourcePath directly —
@@ -359,7 +382,8 @@ import WebKit
         let gen = supersede(sourcePath, keepPlayer: kind == .av)   // a video replaces the item itself
         let cancelled: @Sendable () -> Bool = { superseded(gen) }
         let url = URL(fileURLWithPath: sourcePath)
-        let name = (sourcePath as NSString).lastPathComponent
+        let position = browseList.count > 1 ? "\(browseIndex + 1) of \(browseList.count) · " : ""
+        let name = position + (sourcePath as NSString).lastPathComponent
         let ext = fileExt(sourcePath)
         panel.title = name
         toolbar.configure(sourcePath: sourcePath, kind: kind)
@@ -377,7 +401,7 @@ import WebKit
             videoURL = url; videoTurns = 0
             player.replaceCurrentItem(with: AVPlayerItem(asset: mediaAsset(url)))   // AVPlayerLayer honors preferredTransform
             player.play()                                            // autoplay, like native QL
-            showAudioArtwork(for: url)                               // artwork for pure audio
+            showAudioArtwork(for: url, name: name)                             // artwork for pure audio
         case .pdf:
             mount(pdfHost)
             loadAsync(sourcePath, { PDFDocument(url: url) }, { doc in
@@ -506,7 +530,7 @@ import WebKit
         panel.setFrame(frame, display: panel.isVisible, animate: false)
     }
 
-    func show(_ target: [String]) {
+    func show(_ target: PreviewTarget) {
         present(target)
         if !panel.isVisible { panel.center() }
         panel.orderFrontRegardless()   // WITHOUT activation — Finder keeps focus
@@ -525,7 +549,7 @@ import WebKit
 
     /// Album art for pure audio: AVPlayerView doesn't draw it, so we place it in
     /// contentOverlayView, centered. For video and audio without artwork — hidden.
-    private func showAudioArtwork(for url: URL) {
+    private func showAudioArtwork(for url: URL, name: String) {
         // Frame-based (no Auto Layout): the artwork fills the overlay and scales
         // DOWN inside it. Auto-Layout constraints + intrinsic 1400² inflated the
         // overlay to 2000² inside the scroll-view (window "bigger than screen", wouldn't shrink).
@@ -546,7 +570,7 @@ import WebKit
             // Duration in the title "name | 3:45" (video and audio) — same async-asset.
             if let dur = try? await asset.load(.duration), stillCurrent(url.path),
                let t = hms(CMTimeGetSeconds(dur)) {
-                setTitle((url.path as NSString).lastPathComponent, t)
+                setTitle(name, t)
             }
             guard !hasVideo else { return }
             let meta = (try? await asset.load(.commonMetadata)) ?? []
@@ -666,6 +690,8 @@ import WebKit
     /// Off screen by either path — hide() or the close button's willClose — so nothing keeps playing, parsing or holding memory.
     private func dropContent() {
         supersede("")   // an in-flight parse aborts instead of running to completion off-screen
+        browseList = []
+        tapState.withLock { $0.browsing = false }
         provenanceVC.isHidden = true
         unload(activeHost)
         onPanelClosed()       // tap state, zoom tap, poller

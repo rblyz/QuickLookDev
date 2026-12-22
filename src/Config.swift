@@ -58,6 +58,8 @@ let kMaxXlsxUncompressed = 120_000_000   // 120 MB
 // Image this many times taller (wider) than the panel's aspect is fitted to the panel width (height) and
 // scrolled, not shrunk whole to a strip: 900×720 panel → taller than 2.4:1 (a 9:19.5 phone shot stays whole).
 let kLongImageRatio: CGFloat = 3
+// Up to this many files selected (no folders) → the first one, ←/→ through the rest; more → one card counting them.
+let kBrowseLimit = 10
 // Folder card shows the running sum ("> 12 GB") this often while it walks; the walk has no time cap,
 // it runs until done or the card leaves (fts: ~100k entries in 0.2–0.3 s warm).
 let kFolderSizeTick: Double = 0.15
@@ -193,8 +195,9 @@ let kSpace = Int64(kVK_Space)
 let kEscape = Int64(kVK_Escape)
 let kKeyC = Int64(kVK_ANSI_C)
 let kKeyA = Int64(kVK_ANSI_A)
-let kArrowKeys: Set<Int64> = [Int64(kVK_UpArrow), Int64(kVK_DownArrow),
-                              Int64(kVK_LeftArrow), Int64(kVK_RightArrow)]
+let kLeftArrow = Int64(kVK_LeftArrow)
+let kRightArrow = Int64(kVK_RightArrow)
+let kArrowKeys: Set<Int64> = [Int64(kVK_UpArrow), Int64(kVK_DownArrow), kLeftArrow, kRightArrow]
 // A two-finger pinch arrives in the session-tap as NSEventTypeGesture (not magnify) —
 // take rawValue from the system, get the concrete subtype via NSEvent(cgEvent:).
 let kGestureEventType = UInt32(NSEvent.EventType.gesture.rawValue)
@@ -249,6 +252,7 @@ struct TapState {
     var zoomable = false           // active host is Zoomable
     var selectsAll = false         // active host serves Cmd+A (selectAllActive) /
     var copies = false             // Cmd+C (copyActive) — a key it doesn't serve stays Finder's
+    var browsing = false           // the panel pages through a few selected files: ←/→ are ours, not Finder's
     var panelFrame = CGRect.zero   // Cocoa screen coordinates (bottom-left origin)
     var gestureTurn = 0.0          // tap thread's own: degrees turned so far in the current rotate gesture,
     var gestureTurned = false      // and whether it already fired its quarter turn

@@ -581,8 +581,10 @@ final class InfoCardHost: NSView {
         hintField.font = .systemFont(ofSize: 12); hintField.textColor = .tertiaryLabelColor
         // Left-aligned name so it uses the card's full width and truncates at the edge — centering made
         // a long name start mid-card and clip awkwardly; left-aligned, most names fit as-is.
-        nameField.lineBreakMode = .byTruncatingTail
-        nameField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for field in [nameField, infoField, dateField] {   // a summary's lines can outrun the card too
+            field.lineBreakMode = .byTruncatingTail
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         let text = NSStackView(views: [nameField, infoField, dateField, hintField])
         text.orientation = .vertical; text.alignment = .leading; text.spacing = 6
         [icon, text].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -665,6 +667,76 @@ final class InfoCardHost: NSView {
             guard let total else { return }
             self.sizeCache.withLock { if $0.count >= 256 { $0.removeAll() }; $0[key] = total }
             show("\(Self.bytes(total)) · \(count)", nil)
+        }
+    }
+
+    /// Files with folders, or more than kBrowseLimit files: how many of each kind and their dates at once, then the size summed like a folder's.
+    func summarize(_ urls: [URL]) {
+        let tk = token.withLock { $0 += 1; return $0 }
+        let live: @Sendable () -> Bool = { [token] in token.withLock { $0 } == tk }
+        let paths = urls.map(\.path)
+        icon.image = NSWorkspace.shared.icon(forFiles: paths)   // a stack of the first few
+        nameField.stringValue = "\(urls.count) items"
+        infoField.stringValue = " "; dateField.stringValue = " "; hintField.stringValue = ""
+        walkQueue.async {
+            var kinds: [String: Int] = [:], folders = 0
+            var oldest = Date.distantFuture, newest = Date.distantPast
+            for url in urls {
+                guard live() else { return }
+                let kind = Self.kindName(url.path)
+                if kind == "folder" { folders += 1 } else { kinds[kind, default: 0] += 1 }
+                if let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
+                    oldest = min(oldest, d); newest = max(newest, d)
+                }
+            }
+            let files = urls.count - folders
+            let name = [files > 0 ? Self.count(files, "file") : nil, folders > 0 ? Self.count(folders, "folder") : nil]
+                .compactMap { $0 }.joined(separator: ", ")
+            // The four biggest kinds by name, everything else as "other": a line the card's width holds.
+            let ranked = kinds.filter { $0.key != "other" }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            let other = (kinds["other"] ?? 0) + ranked.dropFirst(4).reduce(0) { $0 + $1.value }
+            let kindLine = ranked.isEmpty ? "" : (ranked.prefix(4).map { Self.count($0.value, $0.key) }
+                + (other > 0 ? ["\(other) other"] : [])).joined(separator: " · ")
+            let dated = oldest <= newest
+            let range = !dated ? "" : oldest == newest ? "Modified \(Self.dates.string(from: newest))"
+                : "Modified \(Self.dates.string(from: oldest)) – \(Self.dates.string(from: newest))"
+            let show = { (size: String) in
+                DispatchQueue.main.async {
+                    guard live() else { return }
+                    self.nameField.stringValue = name
+                    self.infoField.stringValue = kindLine.isEmpty ? " " : kindLine
+                    self.dateField.stringValue = [size, range].filter { !$0.isEmpty }.joined(separator: " · ")
+                }
+            }
+            let key = paths.joined(separator: "\n")
+            let known = self.sizeCache.withLock { $0[key] }
+            show(known.map(Self.bytes) ?? "")
+            let total = Self.diskUsage(paths, live: live) { partial in
+                if known == nil { show("> \(Self.bytes(partial))") }
+            }
+            guard let total else { return }
+            self.sizeCache.withLock { if $0.count >= 256 { $0.removeAll() }; $0[key] = total }
+            show(Self.bytes(total))
+        }
+    }
+
+    nonisolated private static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+
+    /// The summary's word for an item: hostKind's family (what would show it), as a person would say it.
+    nonisolated private static func kindName(_ path: String) -> String {
+        switch hostKind(for: path) {
+        case .folder: return "folder"
+        case .image, .svg, .icons: return "image"
+        case .av: return UTType(filenameExtension: fileExt(path))?.conforms(to: .audio) == true ? "audio file" : "video"
+        case .pdf: return "PDF"
+        case .richtext: return "document"
+        case .office: return fileExt(path) == "pptx" ? "presentation" : "spreadsheet"
+        case .table: return "spreadsheet"
+        case .text, .markdown, .plist: return "text file"
+        case .webpage: return "web page"
+        case .archive: return "archive"
+        case .font: return "font"
+        case .generic: return UTType(filenameExtension: fileExt(path))?.conforms(to: .application) == true ? "app" : "other"
         }
     }
 

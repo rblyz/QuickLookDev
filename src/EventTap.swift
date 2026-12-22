@@ -2,17 +2,17 @@ import Cocoa
 
 // MARK: - Show / Refresh / Close panel (all on main)
 
-@MainActor private var lastShown: [String] = []   // previewTarget on the panel
+@MainActor private var lastShown: PreviewTarget?   // previewTarget on the panel
 @MainActor private var emptySince: DispatchTime?   // first read of an empty selection; nil while something is selected
 // Exists while the panel is on screen — with the panel closed Finder is never polled.
 @MainActor private var pollerTimer: DispatchSourceTimer?
 
 /// Cold-path completion (main): show the fetched target unless the open was cancelled meanwhile
 /// (second space / Esc / left Finder) — the tap moved the phase off `opening` then.
-@MainActor private func showPanel(for target: [String]?) {
+@MainActor private func showPanel(for target: PreviewTarget?) {
     let show = tapState.withLock { s -> Bool in
         guard s.phase == .opening else { return false }
-        s.phase = target?.isEmpty == false && s.finderFrontmost ? .open : .closed
+        s.phase = target != nil && s.finderFrontmost ? .open : .closed
         return s.phase == .open
     }
     // Show ANY selected file; the dispatcher picks the host by type.
@@ -23,9 +23,9 @@ import Cocoa
 }
 
 /// Panel follows the Finder selection (arrow keys or mouse).
-@MainActor func followSelection(_ target: [String]) {
+@MainActor func followSelection(_ target: PreviewTarget?) {
     guard FloatingPreview.shared.isVisible else { return }
-    if target.isEmpty {
+    guard let target else {
         guard let since = emptySince else {
             emptySince = .now()
             DispatchQueue.main.asyncAfter(deadline: .now() + kEmptyGrace) { pollerQueue.async { pollSelection() } }
@@ -64,7 +64,7 @@ func closePanel() {
     // Only `open`: a space after closePanel may already have started the next open.
     tapState.withLock { if $0.phase == .open { $0.phase = .closed } }
     setPanelLive(false)
-    lastShown = []
+    lastShown = nil
     emptySince = nil
     log("Quick Look closed")
 }
@@ -212,6 +212,11 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
             closePanel()
             return nil
         }
+        // ←/→ over a few selected files page through them, like native QL: Finder would collapse the selection to one.
+        if state.browsing, keycode == kLeftArrow || keycode == kRightArrow, noModifiers, !isTextInputFocused() {
+            DispatchQueue.main.async { FloatingPreview.shared.browse(by: keycode == kLeftArrow ? -1 : 1) }
+            return nil
+        }
         // Arrow keys page through Finder, panel follows.
         if kArrowKeys.contains(keycode) && noModifiers {
             DispatchQueue.main.async { scheduleRefresh() }
@@ -236,7 +241,7 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
     // `opening` makes a second space before the fetch returns cancel this open, not start another.
     tapState.withLock { $0.phase = .opening }
     pollerQueue.async {
-        let target = fetchFinderSelectionPaths().map(previewTarget)
+        let target = fetchFinderSelectionPaths().flatMap(previewTarget)
         DispatchQueue.main.async { showPanel(for: target) }   // nil / empty → just swallowed
     }
     return nil

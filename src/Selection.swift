@@ -93,10 +93,18 @@ func finderSelectionViaAX() -> [String]? {
     guard let focused = axAttr(app, kAXFocusedUIElementAttribute) else { return nil }
     let view = focused as! AXUIElement
     let items = (axAttr(view, kAXSelectedRowsAttribute) ?? axAttr(view, kAXSelectedChildrenAttribute)) as? [AXUIElement] ?? []
+    if items.count > kBrowseLimit, items == lastAXRead.items, lastAXRead.paths.allSatisfy({ access($0, F_OK) == 0 }) {
+        return lastAXRead.paths
+    }
     let paths = items.compactMap { axFileURL($0)?.path }
     // A file an editor saved by replacing it has an unresolvable AXURL: dropping it alone would show its neighbour.
-    return paths.isEmpty || paths.count < items.count ? nil : paths
+    guard !paths.isEmpty, paths.count == items.count else { return nil }
+    lastAXRead = (items, paths)
+    return paths
 }
+
+// pollerQueue only. A big selection polled unchanged skips resolving its rows (~1 ms each); a small one re-reads, catching renames.
+nonisolated(unsafe) private var lastAXRead: (items: [AXUIElement], paths: [String]) = ([], [])
 
 /// An item's file: its own AXURL or the first among its descendants (list row → cell → name field).
 /// Both attributes in one call and a plain loop: a lazy `.first` read the found branch twice per level — 300 rows took 1.1 s, now 0.35 s.
@@ -148,19 +156,22 @@ func pollSelection() {
     DispatchQueue.main.async { followSelection(target) }
 }
 
-/// What the panel shows for a selection: several plain folders → all of them (one card, summed);
-/// anything else → the first item. Off-main: classifying a big selection stats every item.
-/// Items inside another selected item drop first: list view's Cmd+A also selects expanded folders' contents.
-/// Runs on every poll: a selection that isn't all folders stops at its first file.
-func previewTarget(_ selection: [String]) -> [String] {
-    guard selection.count > 1 else { return selection }
+/// What the panel shows for a Finder selection, decided off-main: it stats the items.
+enum PreviewTarget: Equatable {
+    case single(String)       // one file or folder
+    case browse([String])     // 2…kBrowseLimit files: the first, ←/→ through the rest
+    case folders([String])    // plain folders only: one card, items and size summed
+    case summary([String])    // files with folders, or more than kBrowseLimit files: one card counting them
+}
+
+/// nil = nothing selected. Nested items drop (list view's Cmd+A selects expanded folders' contents too); a big one is statted up to its first file.
+func previewTarget(_ selection: [String]) -> PreviewTarget? {
     let selected = Set(selection)
-    var roots: [String] = []
-    for path in selection where !insideSelected(path, selected) {
-        guard isPlainFolder(path) else { return [selection[0]] }
-        roots.append(path)
-    }
-    return roots.count > 1 ? roots : [selection[0]]
+    let roots = selection.count > 1 ? selection.filter { !insideSelected($0, selected) } : selection
+    guard roots.count > 1 else { return roots.first.map(PreviewTarget.single) }
+    if roots.allSatisfy(isPlainFolder) { return .folders(roots) }
+    if roots.count <= kBrowseLimit, !roots.contains(where: isPlainFolder) { return .browse(roots) }
+    return .summary(roots)
 }
 
 /// Some folder above `path`, "/" included, is in `selected`.

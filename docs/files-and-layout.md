@@ -21,6 +21,8 @@ Routing is by extension first, then by the system type of the extension.
 | Files | Shown as |
 |---|---|
 | folders (not packages / `.app`) | info card: hidden items counted with the ⇧⌘. hint (unless Finder always shows them); item count and date at once, then the size: the last known one, a growing `> 12 GB` during the walk, the exact one at the end; several selected folders → one card, items and size summed |
+| several files selected (2–10, no folders) | the first one; ←/→ page through the selected ones, the title says `2 of 5 · name` |
+| more than 10 files, or files with folders | one card: files and folders counted, the four biggest kinds, the size summed like a folder's, the dates from oldest to newest |
 | `.ts`, `.mts` | always TypeScript source, never an MPEG transport stream |
 | `.doc`, `.docx`, `.rtf`, and a text file that is RTF inside (TextEdit's rich text saved as `.txt`) | paginated PDF with a thumbnail rail |
 | `.xlsx`, `.xls` | grid with sheet tabs |
@@ -77,7 +79,6 @@ Checked on screen: a junk `.pdf`, a junk `.xlsx` and a truncated `.xlsx` end on 
 | notebooks | HTML outputs that need their own scripts (plotly, bokeh) are shown inert; widget views fall back to plain text |
 | markdown, notebooks | links are inert (only `#anchors` work), remote images do not load |
 | local `.html` | paths from the site root (`/logo.svg`) do not resolve, as in a browser opening the file |
-| several files selected | only the first one is shown |
 
 ## 4. Not intercepted at all — the system Quick Look answers
 
