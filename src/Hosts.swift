@@ -871,6 +871,11 @@ private func shellHTML() -> String {
     .gut{flex:none;text-align:right;min-width:var(--gw);padding:var(--pad);padding-left:14px;padding-right:17px;
       color:var(--fg2);-webkit-user-select:none;user-select:none}
     .gut .g{white-space:pre}
+    .note{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:calc(100% - 48px);box-sizing:border-box;
+      padding:8px 14px;border-radius:10px;background:var(--elevated);color:var(--fg);border:1px solid var(--border);
+      box-shadow:0 4px 18px rgba(0,0,0,.2);font:13px/1.35 -apple-system,system-ui;text-align:center;opacity:0;
+      transition:opacity .25s;pointer-events:none;-webkit-user-select:none;user-select:none;z-index:9}
+    .note.on{opacity:1}
     .src{flex:1 1 0;min-width:0;overflow-x:auto;padding:var(--pad)}
     .ln{white-space:pre;height:var(--lh);width:max-content;min-width:100%;box-sizing:border-box;padding:0 18px}
     body.ww .gut{display:none}
@@ -953,6 +958,10 @@ private func shellHTML() -> String {
     // Cmd+A / Cmd+C: the whole text, the parts off the page too — true: the app reads it from the file (TextParts).
     all:function(){if(V){V.all=true;selAll(V.src);}else selAll(document.getElementById('lines')||B);},
     copy:function(){return V&&V.all?(V.L?V.text:true):getSelection().toString();},
+    // A word from the app over the page for a few seconds (a copy cut short) — on body, so a new file doesn't take it.
+    note:function(t){var n=document.querySelector('.note');if(!n){n=document.createElement('div');n.className='note';B.appendChild(n);}
+    n.textContent=t;clearTimeout(n.t);n.offsetWidth;n.classList.add('on');   // laid out first: it fades in from 0
+    n.t=setTimeout(function(){n.classList.remove('on');},3200);},
     // Wrap toggled: heights change, the parts on the page measure again, the reading position stays.
     fit:function(){if(!V)return;var y=scrollY-topY(),k=partAt(Math.max(0,y)),f=(y-V.S[k])/V.H[k];
     for(var j=0;j<V.n;j++)V.H[j]=rowsIn(j)*V.lh;
@@ -1024,11 +1033,17 @@ final class TextParts: @unchecked Sendable {
         return (texts.joined(separator: "\n"), numbers)
     }
 
-    /// The whole text for Cmd+C, at most kMaxCopyBytes, cut at a line break.
-    func copyText() -> String {
+    /// The whole text for Cmd+C, at most kMaxCopyBytes, cut at a line break; `cut`: what the copy left out, in words for
+    /// the page's note — English, like the rest of the app, whatever the system's language.
+    func copyText() -> (text: String, cut: String?) {
         var d = data.prefix(kMaxCopyBytes)
-        if d.count < data.count, let nl = d.lastIndex(of: 0x0A) { d = d[..<nl] }
-        return d.withUnsafeBytes { text($0) }
+        guard d.count < data.count, let nl = d.lastIndex(of: 0x0A) else { return (d.withUnsafeBytes { text($0) }, nil) }
+        d = d[..<nl]
+        let copied = d.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
+        let mb = { (n: Int) in n < 1 << 30 ? "\(Int((Double(n) / Double(1 << 20)).rounded())) MB" : String(format: "%.1f GB", Double(n) / Double(1 << 30)) }
+        let count = { (n: Int) in n.formatted(.number.locale(Locale(identifier: "en_US"))) }
+        return (d.withUnsafeBytes { text($0) },
+                "Copied the first \(mb(d.count)) of \(mb(data.count)) — lines 1–\(count(copied)) of \(count(lines))")
     }
 
     private func text(_ bytes: UnsafeRawBufferPointer) -> String {
@@ -1172,8 +1187,11 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate, WKScriptMessage
             if let s = v as? String { if !s.isEmpty { done(s) }; return }
             guard (v as? Bool) == true, let parts else { return }
             DispatchQueue.global(qos: .userInitiated).async {
-                let text = parts.copyText()
-                DispatchQueue.main.async { done(text) }
+                let copy = parts.copyText()
+                DispatchQueue.main.async {
+                    done(copy.text)
+                    if let cut = copy.cut, self.parts === parts { self.run("T.note(t)", ["t": cut]) }
+                }
             }
         }
     }

@@ -55,7 +55,7 @@ installed parts live: [files-and-layout.md](files-and-layout.md).
 | What | Limit |
 |---|---|
 | markdown, CSV | the first 1 MB of the file, cut at a line end: the head of a huge file, not all of it in RAM |
-| text and code past 1 MB | all of it, read in parts of 512 rows as you scroll; highlighting is per part (a comment or string spanning two parts loses its colour at the seam); a line past 4 KB goes on in rows of its own; `Cmd+A`, `Cmd+C` copies the first 64 MB; a UTF-16 file shows its first 1 MB |
+| text and code past 1 MB | all of it, read in parts of 512 rows as you scroll; highlighting is per part (a comment or string spanning two parts loses its colour at the seam); a line past 4 KB goes on in rows of its own; `Cmd+A`, `Cmd+C` copies the first 64 MB, and a note over the text says how much of the file that is; a UTF-16 file shows its first 1 MB |
 | spreadsheets and CSV | the first 5 000 rows and 512 columns per sheet |
 | presentations | the first 50 slides; pictures past 64 MB of inlined data per deck (each picture counted once) are left out |
 | archives | the first 10 000 entries |
