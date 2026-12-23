@@ -72,7 +72,7 @@ INFOEOF
     if [ "$SIGNED" = 1 ]; then
         echo "    Built and signed ($IDENT) — the Accessibility grant survives the rebuild"
     else
-        echo "    Built (ad-hoc signature — the Accessibility grant is lost on every rebuild; see README, \"Stable code signature\")"
+        echo "    Built (ad-hoc signature — the Accessibility grant is lost on every rebuild; see docs/how-it-works.md, \"Stable code signature\")"
     fi
 }
 

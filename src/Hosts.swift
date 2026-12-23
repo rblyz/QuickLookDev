@@ -887,7 +887,7 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
         web.appearance = NSAppearance(named: .darkAqua)   // force dark theme (prefers-color-scheme:dark)
         web.navigationDelegate = self
         addSubview(web)
-        // A previewed page may load images/css/fonts/scripts — each load is itself a request out (README: the limit) —
+        // A previewed page may load images/css/fonts/scripts — each load is itself a request out (docs/how-it-works.md: the limit) —
         // while the ways a script sends data are shut: fetch/XHR, WebSocket, sendBeacon/ping, popups; forms and links
         // can't leave file: (decidePolicyFor).
         let rules = #"[{"trigger":{"url-filter":".*","resource-type":["fetch","websocket","ping","popup"]},"action":{"type":"block"}}]"#

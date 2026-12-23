@@ -72,7 +72,7 @@ Checked on screen: a junk `.pdf`, a junk `.xlsx` and a truncated `.xlsx` end on 
 
 | What | Limit |
 |---|---|
-| text, code, markdown, CSV | the first 1 MB of the file (cut at a line end), in its own encoding (see README) |
+| text, code, markdown, CSV | the first 1 MB of the file (cut at a line end), in its own encoding (see [limitations.md](limitations.md)) |
 | spreadsheets and CSV | the first 5 000 rows and 512 columns per sheet |
 | presentations | the first 50 slides; charts are shown as their data tables, SmartArt is not drawn; pictures past 64 MB of inlined data per deck (each placement counts) are empty boxes |
 | archives | the first 10 000 entries |
