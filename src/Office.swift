@@ -672,8 +672,11 @@ func docToPDF(_ url: URL, cancelled: () -> Bool = { false }) -> Data? {
 
 final class SlideCtx {
     let zip: Zip, theme: [String: String]   // theme: dk1/accent1.. → RRGGBB
-    var media: [String: String] = [:]       // member → data URI: an image reused on many slides is encoded once
-    var inlined = 0                         // data-URI bytes already in the deck HTML: each <p:pic> repeats its URI
+    var media: [String: String] = [:]       // member → its picture class: an image reused on many slides is encoded once
+    var mediaCSS = ""                       // one rule per picture, its data URI as the <img> content: the deck's only copy
+    // layout / master member → what its slides inherit, parsed once: a deck's slides share a few layouts and one master
+    var layouts: [String: (bg: String?, ph: [String: PptxPh])] = [:]
+    var masters: [String: (bg: String?, ph: [String: PptxPh])] = [:]
     init(zip: Zip, theme: [String: String]) { self.zip = zip; self.theme = theme }
 }
 struct Rect { var x = 0.0, y = 0.0, w = 0.0, h = 0.0 }
@@ -821,18 +824,24 @@ func pptxRelsMap(_ zip: Zip, _ name: String) -> [String: String] {
 func resolveRel(_ base: String, _ rel: String) -> String {
     String((("/" + base as NSString).appendingPathComponent(rel) as NSString).standardizingPath.dropFirst())
 }
-/// media file (Target relative to ppt/slides/) → base64 data-URI. emf/wmf the browser can't draw → nil, and so is one
-/// past the deck's image budget — judged on its inflated size before it is read, so a zip bomb stops here.
-func pptxMediaURI(_ ctx: SlideCtx, _ target: String) -> String? {
+/// media file (Target relative to ppt/slides/) → the class of its <img>, whose base64 data-URI ctx.mediaCSS holds once for
+/// every placement and rail clone. emf/wmf the browser can't draw → nil, and so is one past the deck's image budget —
+/// judged on its inflated size before it is read, so a zip bomb stops here.
+func pptxMediaClass(_ ctx: SlideCtx, _ target: String) -> String? {
     let path = resolveRel("ppt/slides", target)
-    if let uri = ctx.media[path] { return uri }
+    if let cls = ctx.media[path] { return cls }
     let mime = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
                 "svg": "image/svg+xml", "bmp": "image/bmp", "tif": "image/tiff", "tiff": "image/tiff",
                 "webp": "image/webp"][fileExt(path)]
-    guard let m = mime, ctx.inlined + ctx.zip.bound(path) / 3 * 4 <= kMaxDeckImages, let data = ctx.zip.read(path) else { return nil }
-    let uri = dataURI(m, data)
-    ctx.media[path] = uri
-    return uri
+    guard let m = mime, ctx.mediaCSS.utf8.count + ctx.zip.bound(path) / 3 * 4 <= kMaxDeckImages,
+          let data = ctx.zip.read(path) else { return nil }
+    let cls = "m\(ctx.media.count)"
+    // content, not a background: the <img> stays a replaced element and draws pixel for pixel as with src=
+    ctx.mediaCSS += ".\(cls){content:url("
+    ctx.mediaCSS += dataURI(m, data)   // appended, not interpolated: a multi-MB data URI is copied once
+    ctx.mediaCSS += ")}"
+    ctx.media[path] = cls
+    return cls
 }
 
 /// Direct children of a container (spTree/grpSp) in document order: (tag, block). Balances nesting.
@@ -1010,15 +1019,9 @@ func pptxEmit(_ xml: String, _ tf: Tf, _ ctx: SlideCtx, _ rels: [String: String]
         switch tag {
         case "pic":
             guard let embed = xmlAttr(block, "<a:blip", "r:embed"),
-                  let tgt = rels[embed], let uri = pptxMediaURI(ctx, tgt) else { continue }
+                  let tgt = rels[embed], let cls = pptxMediaClass(ctx, tgt) else { continue }
             body += "<div style=\"\(pptxPosStyle(r, px, rot: xf.rot))\">"
-            if ctx.inlined + uri.utf8.count <= kMaxDeckImages {   // past it: an empty box
-                ctx.inlined += uri.utf8.count
-                body += "<img src=\""
-                body += uri   // appended, not interpolated: a multi-MB data URI is copied once
-                body += "\" style=\"width:100%;height:100%;object-fit:contain\">"
-            }
-            body += "</div>"
+                + "<img class=\"\(cls)\" style=\"width:100%;height:100%;object-fit:contain\"></div>"
         case "graphicFrame":
             guard let g = pptxTableHTML(block, ctx, ptPx) ?? pptxChartHTML(block, ctx, rels) else { continue }
             body += "<div style=\"\(pptxPosStyle(r, px))\">\(g)</div>"
@@ -1030,53 +1033,53 @@ func pptxEmit(_ xml: String, _ tf: Tf, _ ctx: SlideCtx, _ rels: [String: String]
     }
 }
 
-/// Slide inheritance chain: XML of its layout and master (for background and placeholder geometry).
-func pptxChain(_ ctx: SlideCtx, _ rels: [String: String]) -> (layout: String?, master: String?) {
-    guard let lt = rels.values.first(where: { $0.contains("slideLayout") }) else { return (nil, nil) }
+/// Slide inheritance chain: background and placeholder map from its layout over its master, each part parsed once per deck.
+func pptxChain(_ ctx: SlideCtx, _ rels: [String: String]) -> (bg: String?, ph: [String: PptxPh]) {
+    guard let lt = rels.values.first(where: { $0.contains("slideLayout") }) else { return (nil, [:]) }
     let lp = resolveRel("ppt/slides", lt)
-    guard let l = ctx.zip.text(lp) else { return (nil, nil) }
-    let lrels = pptxRelsMap(ctx.zip, "ppt/slideLayouts/_rels/\((lp as NSString).lastPathComponent).rels")
-    var mx: String? = nil
-    if let mt = lrels.values.first(where: { $0.contains("slideMaster") }) {
-        mx = ctx.zip.text(resolveRel("ppt/slideLayouts", mt))
+    if let chain = ctx.layouts[lp] { return chain }
+    var chain: (bg: String?, ph: [String: PptxPh]) = (nil, [:])
+    if let l = ctx.zip.text(lp) {
+        let lrels = pptxRelsMap(ctx.zip, "ppt/slideLayouts/_rels/\((lp as NSString).lastPathComponent).rels")
+        let master = lrels.values.first(where: { $0.contains("slideMaster") }).map { mt in
+            let mp = resolveRel("ppt/slideLayouts", mt)
+            let m = ctx.masters[mp] ?? ctx.zip.text(mp).map { (pptxBg(ctx, $0), pptxPhMap($0, over: [:])) } ?? (nil, [:])
+            ctx.masters[mp] = m
+            return m
+        }
+        chain = (pptxBg(ctx, l) ?? master?.bg, pptxPhMap(l, over: master?.ph ?? [:]))
     }
-    return (l, mx)
+    ctx.layouts[lp] = chain
+    return chain
 }
-/// Placeholder geometry map from layout+master (layout overrides master). Keys idx:/type:.
-func pptxPhMap(_ layout: String?, _ master: String?) -> [String: PptxPh] {
-    var m: [String: PptxPh] = [:]
+/// Placeholder geometry map of a layout or master over the map it inherits, field by field. Keys idx:/type:, and
+/// style: for the master's title/body text styles.
+func pptxPhMap(_ xml: String, over inherited: [String: PptxPh]) -> [String: PptxPh] {
+    var m = inherited
     /// First-level paragraph defaults of a list style (a placeholder's lstStyle, the master's title/body style).
     func level1(_ xml: String) -> PptxPh {
         let l1 = xmlBlocks(xml, "<a:lvl1pPr", "</a:lvl1pPr>", max: 1).first ?? ""   // the inside: its defRPr
         return PptxPh(algn: xmlAttr(xml, "<a:lvl1pPr", "algn"), sz: emuAttr(l1, "<a:defRPr", "sz"))
     }
-    if let master {
-        for (key, style) in [("style:title", "titleStyle"), ("style:body", "bodyStyle")] {
-            if let x = xmlBlocks(master, "<p:\(style)>", "</p:\(style)>", max: 1).first { m[key] = level1(x) }
-        }
+    for (key, style) in [("style:title", "titleStyle"), ("style:body", "bodyStyle")] {   // a layout has no txStyles
+        if let x = xmlBlocks(xml, "<p:\(style)>", "</p:\(style)>", max: 1).first { m[key] = level1(x) }
     }
-    for xml in [master, layout] {   // master first → layout overrides, field by field
-        guard let src = xml else { continue }
-        let tree = xmlBlocks(src, "<p:spTree>", "</p:spTree>", max: 1).first ?? src
-        for (tag, block) in pptxChildren(tree) where tag == "sp" {
-            guard let phTag = xmlTag(block, "<p:ph") else { continue }
-            var own = xmlBlocks(block, "<a:lstStyle>", "</a:lstStyle>", max: 1).first.map(level1) ?? PptxPh()
-            own.xf = pptxXfrm(block); own.anchor = xmlAttr(block, "<a:bodyPr", "anchor")
-            let idx = xmlAttr(phTag, "<p:ph", "idx")
-            var keys: [String] = idx.map { ["idx:" + $0] } ?? []
-            if let t = xmlAttr(phTag, "<p:ph", "type") { keys.append("type:" + pptxNormPh(t)) } else if idx == nil { keys.append("type:body") }
-            for k in keys { m[k] = own.over(m[k]) }
-        }
+    let tree = xmlBlocks(xml, "<p:spTree>", "</p:spTree>", max: 1).first ?? xml
+    for (tag, block) in pptxChildren(tree) where tag == "sp" {
+        guard let phTag = xmlTag(block, "<p:ph") else { continue }
+        var own = xmlBlocks(block, "<a:lstStyle>", "</a:lstStyle>", max: 1).first.map(level1) ?? PptxPh()
+        own.xf = pptxXfrm(block); own.anchor = xmlAttr(block, "<a:bodyPr", "anchor")
+        let idx = xmlAttr(phTag, "<p:ph", "idx")
+        var keys: [String] = idx.map { ["idx:" + $0] } ?? []
+        if let t = xmlAttr(phTag, "<p:ph", "type") { keys.append("type:" + pptxNormPh(t)) } else if idx == nil { keys.append("type:body") }
+        for k in keys { m[k] = own.over(m[k]) }
     }
     return m
 }
-/// Slide background: slide → layout → master, first <p:bg> found (solidFill / bgRef schemeClr).
-func pptxSlideBg(_ ctx: SlideCtx, _ sources: [String]) -> String {
-    for s in sources {
-        guard let bg = xmlBlocks(s, "<p:bg>", "</p:bg>", max: 1).first else { continue }
-        if let c = pptxSolidColor(bg, ctx.theme) ?? pptxColor(bg, ctx.theme) { return c }
-    }
-    return "#ffffff"
+/// A slide's, layout's or master's own <p:bg> (solidFill / bgRef schemeClr); nil leaves it to the next part of the chain.
+func pptxBg(_ ctx: SlideCtx, _ xml: String) -> String? {
+    guard let bg = xmlBlocks(xml, "<p:bg>", "</p:bg>", max: 1).first else { return nil }
+    return pptxSolidColor(bg, ctx.theme) ?? pptxColor(bg, ctx.theme)
 }
 
 func pptxSlideOrder(_ zip: Zip) -> [String] {
@@ -1100,19 +1103,18 @@ func pptxToHTML(_ path: String, cancelled: () -> Bool = { false }) -> String? {
         if cancelled() { return nil }   // scrolled away → abort in-flight parse
         guard let xml = zip.text("ppt/slides/\(name)") else { continue }
         let rels = pptxRelsMap(zip, "ppt/slides/_rels/\(name).rels")
-        let (layout, master) = pptxChain(ctx, rels)
-        let bg = pptxSlideBg(ctx, [xml, layout, master].compactMap { $0 })
+        let chain = pptxChain(ctx, rels)
+        let bg = pptxBg(ctx, xml) ?? chain.bg ?? "#ffffff"
         let deflt = isDarkHex(bg) ? "#ffffff" : (ctx.theme["tx1"].map { "#" + $0 } ?? "#111111")
-        let ph = pptxPhMap(layout, master)
         body += "<div class=\"sw\"><div class=\"slide\" id=\"s\(i + 1)\" style=\"width:\(fmt(W))px;"
             + "height:\(fmt(H))px;background:\(bg);color:\(deflt)\">"
-        pptxEmit(xmlBlocks(xml, "<p:spTree>", "</p:spTree>", max: 1).first ?? xml, Tf(), ctx, rels, ph, px, ptPx, into: &body)
+        pptxEmit(xmlBlocks(xml, "<p:spTree>", "</p:spTree>", max: 1).first ?? xml, Tf(), ctx, rels, chain.ph, px, ptPx, into: &body)
         body += "</div></div>"
     }
     body += "</div>"
 
-    // Thumbnail rail as in PDF: clone slides and shrink via CSS scale (base64 not duplicated
-    // in the source — only in the DOM). Click scrolls to the slide, the active one highlights on scroll.
+    // Thumbnail rail as in PDF: clone slides and shrink via CSS scale (the clones' pictures are the same
+    // mediaCSS classes — no image data copied). Click scrolls to the slide, the active one highlights on scroll.
     let rail = """
     (function(){var rail=document.getElementById('rail');
     var W=\(fmt(W)),H=\(fmt(H)),RAIL=180,PAD=44,K=152/W;
@@ -1162,7 +1164,7 @@ func pptxToHTML(_ path: String, cancelled: () -> Bool = { false }) -> String? {
     .pt.pc td.h{font-weight:600}
     .ct{font-weight:600;margin-bottom:3px}
     ::selection{background:var(--sel)}
-    """
+    """ + ctx.mediaCSS
     return htmlDoc(css, body: body, scripts: [rail])
 }
 

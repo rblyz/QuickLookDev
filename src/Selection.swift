@@ -1,4 +1,5 @@
 import Cocoa
+import os
 
 // MARK: - Compiled Finder-selection script (compiled once)
 
@@ -21,8 +22,8 @@ return paths as text
 /// SYNCHRONOUS. Call ONLY from the poller queue, NEVER from the tap callback. Accessibility first,
 /// AppleScript when AX has no answer. nil = could NOT read (Finder busy/timeout) → keep what the panel
 /// shows, don't collapse the panel. [] = reliably EMPTY selection → close, like native QL.
-func fetchFinderSelectionPaths(timerPoll: Bool = false) -> [String]? {
-    let ax = finderSelectionViaAX(timerPoll: timerPoll)
+func fetchFinderSelectionPaths(timerPoll: Bool = false, focused: AXUIElement? = nil) -> [String]? {
+    let ax = finderSelectionViaAX(timerPoll: timerPoll, focused: focused)
     if let paths = ax?.paths { return paths }
     guard let script = finderSelectionScript, finderAutomationAllowed() else { return nil }
     var error: NSDictionary?
@@ -80,25 +81,35 @@ func axAttr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
 }
 
+// Finder's process, looked up again once it has quit (isTerminated turns with main's run loop, read atomically anywhere).
+private let finderApp = OSAllocatedUnfairLock<NSRunningApplication?>(initialState: nil)
+
 func finderPID() -> pid_t? {
-    NSRunningApplication.runningApplications(withBundleIdentifier: kFinderBundleID).first?.processIdentifier
+    if let app = finderApp.withLock({ $0 }), !app.isTerminated { return app.processIdentifier }
+    let app = NSRunningApplication.runningApplications(withBundleIdentifier: kFinderBundleID).first
+    finderApp.withLock { $0 = app }
+    return app?.processIdentifier
 }
 
 /// The selection of Finder's FOCUSED file view, via Accessibility: each selected row / item carries its file
 /// as AXURL (a file-reference URL). ~5–8 ms, no Apple Event, no `as alias` (which fails on some Desktop
 /// items). nil = no answer: focus off a file view (sidebar, search field), nothing selected, Finder busy.
 /// paths nil = AX can't name every selected item → the caller asks AppleScript. The focused element, not a search of
-/// the window: the sidebar and every column of column view hold a selection of their own.
-func finderSelectionViaAX(timerPoll: Bool) -> (items: [AXUIElement], paths: [String]?)? {
+/// the window: the sidebar and every column of column view hold a selection of their own. `focused`: Space's tap
+/// has just read it — used when it is Finder's.
+func finderSelectionViaAX(timerPoll: Bool, focused: AXUIElement?) -> (items: [AXUIElement], paths: [String]?)? {
+    // Taken by the read the arrow caused even if it gives up early, never by a timer poll in between: a flag left
+    // set would trust AX with a later mouse selection in icon view.
+    let afterArrow = arrowMovedSelection
+    if !timerPoll { arrowMovedSelection = false }
     guard let pid = finderPID() else { return nil }
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, kAXTimeout)   // a hung Finder must not hold the poller for AX's ~6 s
-    guard let focused = axAttr(app, kAXFocusedUIElementAttribute) else { return nil }
-    let view = focused as! AXUIElement
+    var owner: pid_t = 0
+    let tapped = focused.flatMap { AXUIElementGetPid($0, &owner) == .success && owner == pid ? $0 : nil }
+    guard let view = tapped ?? axAttr(app, kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }) else { return nil }
     let items = (axAttr(view, kAXSelectedRowsAttribute) ?? axAttr(view, kAXSelectedChildrenAttribute)) as? [AXUIElement] ?? []
     guard !items.isEmpty else { return nil }
-    let afterArrow = arrowMovedSelection
-    arrowMovedSelection = false
     let kept = lastAXRead
     if items == kept.items, kept.whole ? items.count > kBrowseLimit : timerPoll, kept.paths.allSatisfy({ access($0, F_OK) == 0 }) {
         return (items, kept.paths)
@@ -170,11 +181,17 @@ let pollerQueue = DispatchQueue(label: "qldev.selection-poller")
     finderObserver = observer
 }
 
+// pollerQueue only: when a read made for a change (a notification, an arrow) last answered.
+nonisolated(unsafe) private var lastChangeRead: DispatchTime?
+
 /// Read the selection and make the panel follow it. Runs on pollerQueue — after an AX notification
 /// (debounced), an arrow key, or the safety-net poll; followSelection is a no-op if it's the same file.
 func pollSelection(timerPoll: Bool = false) {
+    // The poll is the net for a change nobody announced: within its interval after a change's own read it reads that again.
+    if timerPoll, let last = lastChangeRead, DispatchTime.now() < last + kPollInterval { return }
     // nil = Finder didn't read (busy/timeout): keep the panel as is, do NOT collapse it.
     guard let paths = fetchFinderSelectionPaths(timerPoll: timerPoll) else { return }
+    if !timerPoll { lastChangeRead = .now() }
     let target = previewTarget(paths)
     DispatchQueue.main.async { followSelection(target) }
 }

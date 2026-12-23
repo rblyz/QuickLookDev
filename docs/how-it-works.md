@@ -78,8 +78,9 @@ All HTML-rendered previews share one long-lived `WKWebView` (`TextWebHost`):
 
 - **Code, text, plists, markdown and notebooks** render in a page shell loaded
   once; each file is pushed in as data, so arrowing through a folder doesn't
-  re-ship ~160 KB of JS per file. Spreadsheets, slides, archives and fonts are
-  documents of their own.
+  re-ship ~160 KB of JS per file. CSV, one-sheet workbooks, archives and icon
+  files go into the same shell while it is up; slides, fonts, SVG and workbooks
+  with sheet tabs are documents of their own.
 - **Generated previews run only our own scripts.** Every page we build carries a
   Content-Security-Policy with a fresh per-document nonce on our `<script>`s and
   `default-src 'none'`: raw HTML inside a `.md` / `.ipynb` (inline `<script>`,

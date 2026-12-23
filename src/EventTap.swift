@@ -193,7 +193,7 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
         let copyKey = (keycode == kKeyA && state.selectsAll || keycode == kKeyC && state.copies) && cmdOnly
             && cursorOver(state.panelFrame)
         // A rename/search started with the panel up: its keys belong to the field, as with the panel closed.
-        if copyKey || (keycode == kSpace || keycode == kEscape) && noModifiers, isTextInputFocused() {
+        if copyKey || (keycode == kSpace || keycode == kEscape) && noModifiers, focusedInput().typing {
             return Unmanaged.passUnretained(event)
         }
         if copyKey {
@@ -213,7 +213,7 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
             return nil
         }
         // ←/→ over a few selected files page through them, like native QL: Finder would collapse the selection to one.
-        if state.browsing, keycode == kLeftArrow || keycode == kRightArrow, noModifiers, !isTextInputFocused() {
+        if state.browsing, keycode == kLeftArrow || keycode == kRightArrow, noModifiers, !focusedInput().typing {
             DispatchQueue.main.async { FloatingPreview.shared.browse(by: keycode == kLeftArrow ? -1 : 1) }
             return nil
         }
@@ -232,7 +232,8 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
     }
     // Spacebar in a text field (rename/search/go-to) — type it, don't steal it. The ONLY path
     // where spacebar goes to Finder while it's frontmost.
-    if isTextInputFocused() {
+    let focus = focusedInput()
+    if focus.typing {
         return Unmanaged.passUnretained(event)
     }
     // From here spacebar is ALWAYS swallowed (return nil): any space that reaches Finder opens
@@ -241,8 +242,9 @@ func keyCallback(proxy: CGEventTapProxy, type: CGEventType, event: CGEvent,
     // No cache to trust with the panel closed (Finder isn't polled then): fetch once, then show.
     // `opening` makes a second space before the fetch returns cancel this open, not start another.
     tapState.withLock { $0.phase = .opening }
+    nonisolated(unsafe) let focused = focus.element   // an immutable CF reference, handed to the poller and not touched here again
     pollerQueue.async {
-        let target = fetchFinderSelectionPaths().flatMap(previewTarget)
+        let target = fetchFinderSelectionPaths(focused: focused).flatMap(previewTarget)
         DispatchQueue.main.async { showPanel(for: target) }   // nil / empty → just swallowed
     }
     return nil

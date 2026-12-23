@@ -21,7 +21,8 @@ let kPollInterval: Double = 1.0
 let kAXTimeout: Float = 0.25
 // Debounce for panel refresh during arrow-key navigation.
 let kRefreshDebounce: Double = 0.08
-// A scanned PDF's pages are OCR'd once the view has stood still this long — a fast scroll past them asks for nothing.
+// A scanned PDF's pages are OCR'd once the view has stood still this long, a big image's Live Text once it has stayed
+// on screen this long — a fast scroll or arrowing past them asks for nothing.
 let kOCRSettle: Double = 1
 // An empty selection closes the panel only if it is still empty this much later: Finder empties it while switching folders.
 let kEmptyGrace: Double = 0.2
@@ -35,7 +36,7 @@ let kMaxPreviewBytes = 1_048_576   // 1 MB
 let kSniffBytes = 65_536
 // pptx: render the first N slides.
 let kMaxSlides = 50
-// pptx: data-URI bytes of pictures per deck (each <p:pic> repeats its URI in the HTML); past it a picture is an empty box.
+// pptx: data-URI bytes of a deck's pictures, each counted once however many slides show it; past it a picture is left out.
 let kMaxDeckImages = 64 << 20
 // Office files above this fall back to native Quick Look instead of our in-memory parser: a 197MB
 // xlsx unzips to gigabytes of XML and would exhaust RAM / thrash swap. Normal office files are tiny.
@@ -57,6 +58,8 @@ let kLazyImageBytes: CGFloat = 120_000_000
 // A format that ignores the subsample factor (BMP, GIF, TGA, WebP, EXR…) decodes whole before it's scaled: past
 // this its preview is the card, not a multi-GB decode.
 let kMaxWholeDecodeBytes: CGFloat = 2_000_000_000
+// VisionKit refuses Live Text on an image with a side this long ("Max supported dimension is 8192"): it isn't asked.
+let kLiveTextMaxSide: CGFloat = 8192
 // xlsx that compresses small but expands huge (dense repetitive data): gate on the UNCOMPRESSED
 // worksheet+sharedStrings size (from the zip directory, no extraction) so the parse can't blow up.
 let kMaxXlsxUncompressed = 120_000_000   // 120 MB

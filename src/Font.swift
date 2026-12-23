@@ -60,7 +60,7 @@ func fontSpecimenHTML(_ path: String) -> String? {
                        "otf": ("opentype", "font/otf"), "ttf": ("truetype", "font/ttf"),
                        "ttc": ("truetype", "font/collection")][ext] ?? ("truetype", "font/ttf")
 
-    let descs = (CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor]) ?? []
+    let descs = (CTFontManagerCreateFontDescriptorsFromData(data as CFData) as? [CTFontDescriptor]) ?? []   // the bytes already read
     let font = descs.first.map { CTFontCreateWithFontDescriptor($0, 0, nil) }
 
     // Family/display name from CoreText; fall back to the filename.

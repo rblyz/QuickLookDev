@@ -9,40 +9,42 @@ private let kEndOfChain = 0xFFFFFFFE, kFreeSect = 0xFFFFFFFF
 
 // ── OLE2 Compound File Binary ──────────────────────────────────────────────
 private struct CFB {
-    let bytes: [UInt8]
+    let bytes: Data   // the file, mapped: only the sectors of the tables and of the stream asked for are read
     var sectorSize = 512, miniSize = 64, miniCutoff = 4096
     var fat: [Int] = [], miniFat: [Int] = [], miniStream: [UInt8] = []
     var dir: [(name: String, type: Int, start: Int, size: Int)] = []
 }
 
-private func cfbParse(_ bytes: [UInt8]) -> CFB? {
-    guard bytes.count > 512, bytes[0] == 0xD0, bytes[1] == 0xCF,
-          bytes[2] == 0x11, bytes[3] == 0xE0 else { return nil }
+private func cfbParse(_ bytes: Data) -> CFB? {
+    let head = [UInt8](bytes.prefix(512))   // u16/u32 read [UInt8]: the header and each table sector are copied, never the file
+    guard bytes.count > 512, head[0] == 0xD0, head[1] == 0xCF,
+          head[2] == 0x11, head[3] == 0xE0 else { return nil }
     // The spec allows 512/4096-byte sectors and 64-byte mini sectors; anything else is damage, and a wild shift overflows.
-    guard [9, 12].contains(u16(bytes, 30)), u16(bytes, 32) == 6 else { return nil }
+    guard [9, 12].contains(u16(head, 30)), u16(head, 32) == 6 else { return nil }
     var c = CFB(bytes: bytes)
-    c.sectorSize = 1 << u16(bytes, 30); c.miniSize = 64; c.miniCutoff = u32(bytes, 56)
+    c.sectorSize = 1 << u16(head, 30); c.miniSize = 64; c.miniCutoff = u32(head, 56)
     let ss = c.sectorSize
     // Counts and chains come from the file: none may claim more sectors than the file holds (cycles, 4 GB counts).
     let sectors = bytes.count / ss
-    let numFat = min(u32(bytes, 44), sectors), firstDir = u32(bytes, 48)
-    let firstMiniFat = u32(bytes, 60), numMiniFat = min(u32(bytes, 64), sectors)
-    let firstDifat = u32(bytes, 68), numDifat = min(u32(bytes, 72), sectors)
+    let numFat = min(u32(head, 44), sectors), firstDir = u32(head, 48)
+    let firstMiniFat = u32(head, 60), numMiniFat = min(u32(head, 64), sectors)
+    let firstDifat = u32(head, 68), numDifat = min(u32(head, 72), sectors)
     func off(_ n: Int) -> Int { (n + 1) * ss }   // the header fills sector -1: 512 bytes, or a whole 4096-byte one (v4)
+    func sector(_ n: Int) -> [UInt8] { [UInt8](bytes[off(n)..<off(n) + ss]) }
 
     // DIFAT: 109 header entries + chained DIFAT sectors → FAT sector list.
-    var difat: [Int] = (0..<109).map { u32(bytes, 76 + $0 * 4) }
+    var difat: [Int] = (0..<109).map { u32(head, 76 + $0 * 4) }
     var ds = firstDifat, g = 0
     while ds != kEndOfChain, ds != kFreeSect, g <= numDifat, off(ds) + ss <= bytes.count {
-        let base = off(ds), entries = ss / 4 - 1
-        for i in 0..<entries { difat.append(u32(bytes, base + i * 4)) }
-        ds = u32(bytes, base + entries * 4); g += 1
+        let sec = sector(ds), entries = ss / 4 - 1
+        for i in 0..<entries { difat.append(u32(sec, i * 4)) }
+        ds = u32(sec, entries * 4); g += 1
     }
     // FAT
     var fat: [Int] = []; fat.reserveCapacity(numFat * ss / 4)
     for fs in difat.prefix(numFat) where fs != kFreeSect && off(fs) + ss <= bytes.count {
-        let base = off(fs)
-        for i in 0..<(ss / 4) { fat.append(u32(bytes, base + i * 4)) }
+        let sec = sector(fs)
+        for i in 0..<(ss / 4) { fat.append(u32(sec, i * 4)) }
     }
     c.fat = fat
     // Directory entries (128 bytes each).
@@ -55,29 +57,30 @@ private func cfbParse(_ bytes: [UInt8]) -> CFB? {
     }
     // Mini-stream (root, type 5) + mini-FAT (its sectors are FAT-chained too, read as u32 links).
     if let root = c.dir.first(where: { $0.type == 5 }) {
-        c.miniStream = Array(chain(bytes, fat, from: root.start, size: ss, base: ss).prefix(root.size))
+        c.miniStream = chain(bytes, fat, from: root.start, size: ss, base: ss, limit: root.size)
     }
     let mf = chain(bytes, fat, from: firstMiniFat, size: ss, base: ss, hops: numMiniFat)
     c.miniFat = stride(from: 0, to: mf.count, by: 4).map { u32(mf, $0) }
     return c
 }
 
-/// The bytes of a sector chain: `next` links each sector to the following one, sector n is the `size` bytes at
-/// `base + n*size` of `data`. A cycle or a link out of the data ends it (by default after as many hops as it holds sectors).
-private func chain(_ data: [UInt8], _ next: [Int], from start: Int, size: Int, base: Int, hops: Int? = nil) -> [UInt8] {
-    var out: [UInt8] = [], s = start, g = 0
-    while s >= 0, s < next.count, g <= (hops ?? data.count / size), base + s * size + size <= data.count {
-        out.append(contentsOf: data[base + s * size..<base + s * size + size]); s = next[s]; g += 1
+/// The bytes of a sector chain, at most `limit`: `next` links each sector to the following one, sector n is the `size` bytes
+/// at `base + n*size` of `data`. A cycle or a link out of the data ends it (by default after as many hops as it holds sectors).
+private func chain<D: RandomAccessCollection<UInt8>>(_ data: D, _ next: [Int], from start: Int, size: Int, base: Int,
+                                                     hops: Int? = nil, limit: Int? = nil) -> [UInt8] where D.Index == Int {
+    var out: [UInt8] = [], s = start, g = 0, left = limit ?? .max
+    if let limit { out.reserveCapacity(min(limit, data.count)) }   // a stream can be most of the file: one buffer, not one per doubling
+    while left > 0, s >= 0, s < next.count, g <= (hops ?? data.count / size), base + s * size + size <= data.count {
+        let o = base + s * size, n = min(size, left)
+        out.append(contentsOf: data[o..<o + n]); left -= n; s = next[s]; g += 1
     }
     return out
 }
 
 private func cfbStream(_ c: CFB, _ name: String) -> [UInt8]? {
     guard let e = c.dir.first(where: { $0.type == 2 && $0.name == name }) else { return nil }
-    var out = e.size >= c.miniCutoff ? chain(c.bytes, c.fat, from: e.start, size: c.sectorSize, base: c.sectorSize)
-                                     : chain(c.miniStream, c.miniFat, from: e.start, size: c.miniSize, base: 0)
-    if out.count > e.size { out.removeLast(out.count - e.size) }   // in place: a stream can be most of the file
-    return out
+    return e.size >= c.miniCutoff ? chain(c.bytes, c.fat, from: e.start, size: c.sectorSize, base: c.sectorSize, limit: e.size)
+                                  : chain(c.miniStream, c.miniFat, from: e.start, size: c.miniSize, base: 0, limit: e.size)
 }
 
 // ── BIFF helpers ───────────────────────────────────────────────────────────
@@ -125,9 +128,9 @@ private func parseSST(_ flat: [UInt8], _ bounds: Set<Int>) -> [String] {
 
 // ── Workbook stream → sheets ───────────────────────────────────────────────
 func xlsToSheets(_ path: String, rowLimit: Int = 5000, cancelled: () -> Bool = { false }) -> [SheetGrid]? {
-    // Mapped: the [UInt8] is the only heap copy of the file, and nothing but the stream is used after the CFB pass.
+    // Mapped and parsed in place: the workbook stream is the only heap copy of the file.
     guard let data = fileData(path, max: kMaxOfficeBytes, options: .mappedIfSafe),
-          let cfb = cfbParse([UInt8](data)), let wb = cfbStream(cfb, "Workbook") ?? cfbStream(cfb, "Book") else { return nil }
+          let cfb = cfbParse(data), let wb = cfbStream(cfb, "Workbook") ?? cfbStream(cfb, "Book") else { return nil }
     return biffParse(wb, rowLimit: rowLimit, cancelled: cancelled)
 }
 

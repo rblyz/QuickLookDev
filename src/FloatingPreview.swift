@@ -48,7 +48,6 @@ import WebKit
     private var provenanceOpenBtn: NSButton?, provenanceCopyBtn: NSButton?
     private var provenanceURL: String?   // source link, for the open/copy buttons
     private(set) var currentSourcePath = ""
-    private var videoURL: URL?
     private var videoTurns = 0
     private var activeHost: NSView?   // the single mounted host (see mount)
     private var qlText: String?       // a native QL preview's whole text, when it is a text file — what Cmd+C copies
@@ -157,6 +156,7 @@ import WebKit
         else if host === imageHost { imageHost.clear() }
         else if host === infoCardHost { infoCardHost.clear() }
         else if host === qlScroll { qlView.previewItem = nil; qlText = nil }
+        else if host === videoScroll { audioArtView.image = nil }   // the cover, up to tens of MB decoded
     }
 
     /// The single stale-guard point for async content. `produce` runs off-main on the serial
@@ -189,8 +189,8 @@ import WebKit
     private var ocrQueued: [Int] = [], ocrSeen = Set<Int>(), ocrBusy = false
     private var ocrAll = false                  // Cmd+A: the whole document, after what's on screen
 
-    /// OCR's own copy of the PDF, opened on ocrQueue at its first page and touched only there: PDFDocument isn't
-    /// thread-safe, the shown one belongs to main.
+    /// OCR's own copy of the PDF, opened on ocrQueue at the first page without text and touched only there: PDFDocument
+    /// isn't thread-safe, the shown one belongs to main.
     private final class OCRSource: @unchecked Sendable {
         let url: URL, path: String, gen: Int
         var doc: PDFDocument?
@@ -214,22 +214,29 @@ import WebKit
     }
 
     private func pumpOCR() {
-        guard !ocrBusy, let src = ocrSource, !ocrQueued.isEmpty else { return }
-        let i = ocrQueued.removeFirst()
-        ocrSeen.insert(i); ocrBusy = true
-        ocrQueue.async {
-            let read = autoreleasepool { () -> (data: Data, upright: Int)? in
-                guard !superseded(src.gen) else { return nil }
-                if src.doc == nil { src.doc = PDFDocument(url: src.url) }
-                guard let own = src.doc, !own.isLocked, let page = own.page(at: i), !pageHasFonts(page),
-                      (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-                return ocrTextLayer(page)
+        guard !ocrBusy, let src = ocrSource, let shown = pdfHost.pdf.document, !shown.isLocked else { return }
+        while !ocrQueued.isEmpty {
+            let i = ocrQueued.removeFirst()
+            ocrSeen.insert(i)
+            // A page naming fonts is told here off the shown copy's dictionary: OCR's own opens only for the rest.
+            guard let page = shown.page(at: i), !pageHasFonts(page) else { continue }
+            ocrBusy = true
+            ocrQueue.async {
+                let read = autoreleasepool { () -> (data: Data, upright: Int)? in
+                    guard !superseded(src.gen) else { return nil }
+                    if src.doc == nil { src.doc = PDFDocument(url: src.url) }
+                    // Text drawn by a form of its own names no page fonts: extracting it is heavy, so here, not on main.
+                    guard let own = src.doc, !own.isLocked, let page = own.page(at: i),
+                          (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                    return ocrTextLayer(page)
+                }
+                DispatchQueue.main.async {
+                    self.ocrBusy = false
+                    if let read { self.applyOCRPage(i, read.data, read.upright, src.path, src.gen) }
+                    self.pumpOCR()   // the next page of whatever file is on screen now
+                }
             }
-            DispatchQueue.main.async {
-                self.ocrBusy = false
-                if let read { self.applyOCRPage(i, read.data, read.upright, src.path, src.gen) }
-                self.pumpOCR()   // the next page of whatever file is on screen now
-            }
+            return
         }
     }
 
@@ -240,7 +247,7 @@ import WebKit
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.applyOCRPage(i, data, upright, path, gen) }
             return
         }
-        guard let ocr = PDFDocument(data: data)?.page(at: 0) else { return }
+        guard let ocr = PDFDocument(data: data) else { return }
         pdfHost.replacePage(at: i, with: ocr)
         if pdfUpright == nil { pdfUpright = upright; litRotate() }   // the first page read sets the document's way up
     }
@@ -335,6 +342,7 @@ import WebKit
         pdfUpright = nil
         ocrSource = nil; ocrQueued = []; ocrSeen = []; ocrAll = false
         if !keepPlayer { player.replaceCurrentItem(with: nil) }
+        if let req = qlProbe { QLThumbnailGenerator.shared.cancel(req); qlProbe = nil }
         pdfHost.clear()   // only .pdf/.richtext use it and both reload — clear once, unconditionally
         tapState.withLock { $0.selectsAll = false; $0.copies = false }
         return loadGen.withLock { $0 &+= 1; return $0 }
@@ -378,18 +386,18 @@ import WebKit
     /// Dispatcher by file type. Each host reads sourcePath directly —
     /// no .cts hardlinks.
     private func present(sourcePath: String) {
+        // The selection grew or shrank round the file on screen: only its place in the title changes, a video plays on.
+        guard sourcePath != currentSourcePath else { return setTitle(titleDetail) }
         let kind = hostKind(for: sourcePath)
         let gen = supersede(sourcePath, keepPlayer: kind == .av)   // a video replaces the item itself
         let cancelled: @Sendable () -> Bool = { superseded(gen) }
         let url = URL(fileURLWithPath: sourcePath)
-        let position = browseList.count > 1 ? "\(browseIndex + 1) of \(browseList.count) · " : ""
-        let name = position + (sourcePath as NSString).lastPathComponent
         let ext = fileExt(sourcePath)
-        panel.title = name
+        setTitle(nil)
         toolbar.configure(sourcePath: sourcePath, kind: kind)
         fitPanel(kind == .archive ? .generic : kind)   // sized to content; an archive opens as its card, its listing grows it
         if kind == .office, ext == "pptx" {          // "name | slides" — docProps, off-main
-            sidePath(sourcePath, { ooxmlCount(sourcePath, "Slides") }) { if let n = $0 { self.setTitle(name, "\(n)") } }
+            sidePath(sourcePath, { ooxmlCount(sourcePath, "Slides") }) { if let n = $0 { self.setTitle("\(n)") } }
         }
         setProvenance(sourcePath)                    // "↓ site · app · date" strip for downloaded files
 
@@ -398,21 +406,22 @@ import WebKit
             mount(videoScroll)
             videoScroll.resetZoom()
             playerView.frame = videoScroll.contentView.bounds
-            videoURL = url; videoTurns = 0
-            player.replaceCurrentItem(with: AVPlayerItem(asset: mediaAsset(url)))   // AVPlayerLayer honors preferredTransform
+            videoTurns = 0
+            let asset = mediaAsset(url)   // one parse of the file: the player, the artwork probe and Rotate share it
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))   // AVPlayerLayer honors preferredTransform
             player.play()                                            // autoplay, like native QL
-            showAudioArtwork(for: url, name: name)                             // artwork for pure audio
+            showAudioArtwork(asset)                                  // artwork for pure audio
         case .pdf:
             mount(pdfHost)
             loadAsync(sourcePath, { PDFDocument(url: url) }, { doc in
-                self.pdfHost.load(doc); self.setTitle(name, "\(doc.pageCount)")   // pages off the loaded doc
+                self.pdfHost.load(doc); self.setTitle("\(doc.pageCount)")   // pages off the loaded doc
                 self.ocrSource = OCRSource(sourcePath, gen)   // read from onSettled, once the first page is laid out
             })
         case .image:
             // The header, read once: the title's W×H, the host's fit, whether it decodes whole. Unreadable → the card.
             guard let header = imageHeader(url) else { showGenericCard(sourcePath, url); break }
             mount(imageHost)
-            setTitle(name, "\(Int(header.pixels.width))×\(Int(header.pixels.height))")
+            setTitle("\(Int(header.pixels.width))×\(Int(header.pixels.height))")
             // Text found → Cmd+A/Cmd+C over the panel go to the image, not to Finder.
             let onText: @MainActor () -> Void = { tapState.withLock { $0.selectsAll = true; $0.copies = true } }
             let lazy = header.bytes <= kLazyImageBytes || header.animated && header.bytes <= kMaxImageBytes
@@ -427,14 +436,14 @@ import WebKit
             let lineNums = isCodeFile(sourcePath)
             loadAsync(sourcePath, { codeSource(sourcePath) }, { src in
                 self.textWebHost.showCode(src.text, language: src.language, lineNumbers: lineNums)
-                self.setTitle(name, "\(src.lines)")   // the rows on screen, counted off the text shown
+                self.setTitle("\(src.lines)")   // the rows on screen, counted off the text shown
             })
         case .richtext:   // doc/docx/rtf → NSAttributedString → paginated to PDF → PDFHost (pages+thumbnails)
             mount(pdfHost)
             // NSAttributedString + PDF generation are main-only — onMain runs the parse on the next
             // main cycle (empty PDFHost draws first), still gen-guarded; nil → native QL fallback.
             loadAsync(sourcePath, onMain: true, { docToPDF(url, cancelled: cancelled).flatMap { PDFDocument(data: $0) } },
-                      { doc in self.pdfHost.load(doc); self.setTitle(name, "\(doc.pageCount)") })
+                      { doc in self.pdfHost.load(doc); self.setTitle("\(doc.pageCount)") })
         case .webpage:
             mount(textWebHost)
             textWebHost.loadWebpage(url)   // webpage as-is (its own layout)
@@ -446,7 +455,7 @@ import WebKit
             infoCardHost.load([url])
             loadAsync(sourcePath, { archiveToHTML(sourcePath, cancelled: cancelled) }, { result in
                 guard self.activeHost === self.infoCardHost else { return }
-                self.setTitle(name, "\(result.count)")   // entry count from the listing we just parsed (no 2nd tar)
+                self.setTitle("\(result.count)")   // entry count from the listing we just parsed (no 2nd tar)
                 self.fitPanel(.archive)
                 self.mount(self.textWebHost)
                 self.textWebHost.loadHTML(result.html)
@@ -475,7 +484,7 @@ import WebKit
         case .icons:   // favicon.ico / .icns → every size it holds, side by side
             mount(textWebHost); textWebHost.loading()
             loadAsync(sourcePath, { iconSizesHTML(sourcePath) }, { r in
-                self.textWebHost.loadHTML(r.html); self.setTitle(name, "\(r.count) sizes")
+                self.textWebHost.loadHTML(r.html); self.setTitle("\(r.count) sizes")
             })
         case .folder:
             mount(infoCardHost)
@@ -485,8 +494,14 @@ import WebKit
         }
     }
 
-    /// "name | detail" title (helper so the format lives in one place).
-    private func setTitle(_ name: String, _ detail: String) { panel.title = "\(name) | \(detail)" }
+    /// The title's part after " | " (pages, slides, size, duration…); nil until a loader knows it.
+    private var titleDetail: String?
+    /// "i of n · name | detail" (the format lives here), the place read as it is now: a loader's detail never brings back an old one.
+    private func setTitle(_ detail: String?) {
+        titleDetail = detail
+        let position = browseList.count > 1 ? "\(browseIndex + 1) of \(browseList.count) · " : ""
+        panel.title = position + (currentSourcePath as NSString).lastPathComponent + (detail.map { " | " + $0 } ?? "")
+    }
 
     /// No dedicated host: info card is the instant default (zip/dmg/binary/excalidraw stay
     /// that way). If QuickLook can produce a CONTENT thumbnail (fonts/iWork/…) — upgrade to
@@ -494,21 +509,28 @@ import WebKit
     /// Info card immediately + upgrade to native QLPreviewView if it has a content thumbnail.
     /// Shared by .generic and every loader that came back empty (HTML-masquerading .xls, unparseable files).
     private func showGenericCard(_ path: String, _ url: URL) {
-        fitPanel(.generic)
         mount(infoCardHost)
         infoCardHost.load([url])
         upgradeToQuickLookIfPreviewable(path, url: url)
     }
 
+    /// The probe in flight: supersede cancels it once the file leaves the screen.
+    private var qlProbe: QLThumbnailGenerator.Request?
+
+    /// The card's size only once Quick Look can't preview the file either: a failed loader's panel doesn't shrink and grow back.
     private func upgradeToQuickLookIfPreviewable(_ path: String, url: URL) {
+        let gen = loadGen.withLock { $0 }
         let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 64, height: 64),
                                                scale: 2, representationTypes: .thumbnail)
+        qlProbe = req
         QLThumbnailGenerator.shared.generateBestRepresentation(for: req) { [weak self] rep, err in
-            guard let self, rep != nil, err == nil else { return }
+            guard let self, !superseded(gen) else { return }
+            let previewable = rep != nil && err == nil
             // Same cap as the text preview: a multi-GB file must not be read whole into RAM.
-            let text = fileData(path, max: kMaxPreviewBytes).flatMap { decodeText($0, cut: false) }.flatMap { $0.isEmpty ? nil : $0 }
+            let text = previewable ? fileData(path, max: kMaxPreviewBytes).flatMap { decodeText($0, cut: false) }.flatMap { $0.isEmpty ? nil : $0 } : nil
             DispatchQueue.main.async {
-                guard self.stillCurrent(path), self.activeHost === self.infoCardHost else { return }
+                guard !superseded(gen), self.activeHost === self.infoCardHost else { return }
+                guard previewable else { return self.fitPanel(.generic) }
                 self.fitPanel(.richtext)   // the document needs room
                 self.mount(self.qlScroll)
                 self.qlText = text   // Cmd+C is ours over a QL preview only when there's text to copy
@@ -556,7 +578,7 @@ import WebKit
 
     /// Album art for pure audio: AVPlayerView doesn't draw it, so we place it in
     /// contentOverlayView, centered. For video and audio without artwork — hidden.
-    private func showAudioArtwork(for url: URL, name: String) {
+    private func showAudioArtwork(_ asset: AVURLAsset) {
         // Frame-based (no Auto Layout): the artwork fills the overlay and scales
         // DOWN inside it. Auto-Layout constraints + intrinsic 1400² inflated the
         // overlay to 2000² inside the scroll-view (window "bigger than screen", wouldn't shrink).
@@ -569,21 +591,21 @@ import WebKit
         audioArtView.isHidden = true
         // async load(...) — off-main without blocking; here we also decide the fate of the
         // rotate button (video rotates, pure audio doesn't) and draw the album artwork.
+        let path = asset.url.path
         Task { @MainActor in
-            let asset = mediaAsset(url)
             let hasVideo = !((try? await asset.loadTracks(withMediaType: .video)) ?? []).isEmpty
-            guard stillCurrent(url.path) else { return }
+            guard stillCurrent(path) else { return }
             toolbar.setRotateVisible(hasVideo)
             // Duration in the title "name | 3:45" (video and audio) — same async-asset.
-            if let dur = try? await asset.load(.duration), stillCurrent(url.path),
+            if let dur = try? await asset.load(.duration), stillCurrent(path),
                let t = hms(CMTimeGetSeconds(dur)) {
-                setTitle(name, t)
+                setTitle(t)
             }
             guard !hasVideo else { return }
             let meta = (try? await asset.load(.commonMetadata)) ?? []
             guard let art = meta.first(where: { $0.commonKey == .commonKeyArtwork }),
                   let data = (try? await art.load(.dataValue)) ?? nil,
-                  stillCurrent(url.path),
+                  stillCurrent(path),
                   let img = NSImage(data: data) else { return }
             audioArtView.image = img
             audioArtView.isHidden = false
@@ -609,19 +631,18 @@ import WebKit
     }
 
     private func rotateVideo(clockwise: Bool) {
-        guard let url = videoURL else { return }
+        guard let asset = player.currentItem?.asset else { return }   // the player's own: the file isn't parsed again
         videoTurns = wrapTurns(videoTurns, clockwise: clockwise)
         let turns = videoTurns
         let resume = player.currentTime(), playing = player.rate != 0   // a paused video stays paused, turned
         let gen = loadGen.withLock { $0 }
         Task { @MainActor in
-            let asset = mediaAsset(url)
             let item = AVPlayerItem(asset: asset)
             if turns != 0, let comp = try? await Self.rotationComposition(asset: asset, turns: turns) {
                 item.videoComposition = comp   // rotates the FRAME, controls stay straight
             }
             // Moved on / hidden / rotated again while the composition loaded → don't bring this one back.
-            guard stillCurrent(url.path), !superseded(gen), turns == videoTurns else { return }
+            guard !superseded(gen), turns == videoTurns else { return }
             player.replaceCurrentItem(with: item)
             _ = await player.seek(to: resume)
             if playing { player.play() }
@@ -629,7 +650,7 @@ import WebKit
     }
 
     /// Rotation composition of turns×90° on top of the track's original orientation (async load).
-    private static func rotationComposition(asset: AVURLAsset, turns: Int) async throws -> AVMutableVideoComposition? {
+    private static func rotationComposition(asset: AVAsset, turns: Int) async throws -> AVMutableVideoComposition? {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
         let ns = try await track.load(.naturalSize)
         let base = try await track.load(.preferredTransform)
@@ -715,16 +736,17 @@ import WebKit
     }
 }
 
-/// Space must be TYPED in rename/search/go-to, not open a preview.
-/// One synchronous AX query — only on space (a rare event), not on arrows. AX only, no AppKit:
-/// it runs in the key tap callback, off-main.
-func isTextInputFocused() -> Bool {
+/// Space must be TYPED in rename/search/go-to, not open a preview (`typing`); `element` is what has the focus, which
+/// Space's selection read starts from. One synchronous AX query — only on space (a rare event), not on arrows. AX only,
+/// no AppKit: it runs in the key tap callback, off-main.
+func focusedInput() -> (element: AXUIElement?, typing: Bool) {
     let sys = AXUIElementCreateSystemWide()
     // On the system-wide element this sets the global AX timeout: a hung Finder must not stall the key tap.
     AXUIElementSetMessagingTimeout(sys, kAXTimeout)
-    guard let focused = axAttr(sys, kAXFocusedUIElementAttribute),
-          let role = axAttr(focused as! AXUIElement, kAXRoleAttribute) as? String else { return false }
+    guard let focused = axAttr(sys, kAXFocusedUIElementAttribute) else { return (nil, false) }
+    let element = focused as! AXUIElement
+    guard let role = axAttr(element, kAXRoleAttribute) as? String else { return (element, false) }
     // System kAX*Role; search fields report the AXTextField role — covered.
-    return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
+    return (element, [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role))
 }
 

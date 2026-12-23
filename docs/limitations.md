@@ -32,6 +32,8 @@ installed parts live: [files-and-layout.md](files-and-layout.md).
   info card. BMP, GIF, TGA, WebP and EXR are decoded whole before they are reduced,
   so past 2 GB of decode (500 MP at 8 bits a channel, 125 MP for EXR) they show the
   info card.
+- **No Live Text from 8192 px.** VisionKit doesn't analyse an image with a side of
+  8192 px or more, so long screenshots show without it.
 - **Folder sizes can be below Finder's.** The size is bytes on disk with each
   hard-linked file counted once and other volumes not entered (what `du -x` says).
 - **Large selections in icon and gallery views are slower.** In a folder whose items
@@ -54,7 +56,7 @@ installed parts live: [files-and-layout.md](files-and-layout.md).
 |---|---|
 | text, code, markdown, CSV | the first 1 MB of the file, cut at a line end: the head of a huge file, not all of it in RAM |
 | spreadsheets and CSV | the first 5 000 rows and 512 columns per sheet |
-| presentations | the first 50 slides; pictures past 64 MB of inlined data per deck (each placement counts) are empty boxes |
+| presentations | the first 50 slides; pictures past 64 MB of inlined data per deck (each picture counted once) are left out |
 | archives | the first 10 000 entries |
 | notebooks | HTML outputs that need their own scripts (plotly, bokeh) are shown inert; widget views fall back to plain text |
 | markdown, notebooks | links are inert (only `#anchors` work), remote images do not load |

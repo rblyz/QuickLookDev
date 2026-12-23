@@ -121,15 +121,18 @@ table.rn th.corner{z-index:3}
 /// DOCTYPE/head/body wrapper around css+body+our scripts. The CSP lets only `scripts` run (fresh
 /// nonce per document), so markup or handlers that file content smuggles into `body` stay dead,
 /// and nothing loads from anywhere but inline data: — no network, no file reads.
-func htmlDoc(_ css: String, body: String, scripts: [String] = []) -> String {
+/// TextWebHost.loadHTML may show it inside the code shell; with `ownPage` or scripts it starts with kOwnPage and never
+/// does — the shell couldn't take back what scripts leave (pptx's resize listener and observer hold every slide).
+func htmlDoc(_ css: String, body: String, scripts: [String] = [], ownPage: Bool = false) -> String {
     let nonce = UUID().uuidString
     let csp = "default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline'; "
         + "img-src data:; font-src data:; form-action 'none'; base-uri 'none'"
-    return "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+    return (ownPage || !scripts.isEmpty ? kOwnPage : "<!DOCTYPE html><html>") + "<head><meta charset=\"utf-8\">"
         + "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
         + "<meta http-equiv=\"x-dns-prefetch-control\" content=\"off\"><style>\(css)</style></head><body>\(body)"
         + scripts.map { "<script nonce=\"\(nonce)\">\($0)</script>" }.joined() + "</body></html>"
 }
+let kOwnPage = "<!DOCTYPE html><html data-page>"   // the start of a document loaded as a page of its own
 
 // Bundled JS assets (the app's Resources, kAssetsDir) — read once, inlined into TextWebHost's page shell.
 // Self-contained: no external apps (highlight.js — highlighting, marked — md rendering).
@@ -194,10 +197,11 @@ func iconSizesHTML(_ path: String) -> (html: String, count: Int)? {
 }
 
 /// An SVG as an image in WebKit — fitted to the panel, on the panel's background. As an <img> it can't run a script or
-/// load anything. nil = too big or unreadable → native Quick Look.
+/// load anything. nil = too big or unreadable → native Quick Look. A page of its own: the document that showed an SVG
+/// keeps its rendering after the image is gone — in the code shell a 20 MB one kept 1.3 GB.
 func svgPageHTML(_ path: String) -> String? {
     guard let data = fileData(path, max: kMaxSvgBytes) else { return nil }
     let css = kPageCSS + "html,body{height:100%}body{display:flex;align-items:center;justify-content:center;box-sizing:border-box;padding:16px}"
         + "img{width:100%;height:100%;object-fit:contain}"
-    return htmlDoc(css, body: "<img src=\"\(dataURI("image/svg+xml", data))\">")
+    return htmlDoc(css, body: "<img src=\"\(dataURI("image/svg+xml", data))\">", ownPage: true)
 }

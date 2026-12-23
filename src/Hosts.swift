@@ -68,6 +68,7 @@ final class ImageHost: NSView, Zoomable {
     // arrows skip past only the newest waits — the rest are never analysed.
     private var analyzing = false
     private var nextAnalysis: (image: NSImage, onText: @MainActor () -> Void)?
+    private var settle: DispatchWorkItem?   // a big image's analysis, waiting for the image to stay on screen
 
     override init(frame: NSRect) {
         iv.imageScaling = .scaleProportionallyDown   // never past its own size: a small image shows as it is, zoom enlarges
@@ -100,8 +101,10 @@ final class ImageHost: NSView, Zoomable {
         scroll.resetZoom()
         refit()
         dropText()
-        if let image, ImageAnalyzer.isSupported { analyze(image, onText) }
+        if let image, analysable { analyze(image, onText) }
     }
+
+    private var analysable: Bool { ImageAnalyzer.isSupported && max(natural.width, natural.height) < kLiveTextMaxSide }
 
     private func analyze(_ image: NSImage, _ onText: @escaping @MainActor () -> Void) {
         guard !analyzing else { nextAnalysis = (image, onText); return }
@@ -120,20 +123,27 @@ final class ImageHost: NSView, Zoomable {
     }
 
     /// A big image decoded off-main (see load), turned `turns` quarters for its EXIF orientation. `onText` nil: a
-    /// subsampled copy, shown without Live Text.
+    /// subsampled copy, shown without Live Text. Its analysis waits for it to stay kOCRSettle: VisionKit holds the image to
+    /// the end and works on a full-size copy of its own — one arrowed past would keep both beside the next one's decode.
     func show(_ image: CGImage, turns: Int, onText: (@MainActor () -> Void)?) {
-        let shown = NSImage(cgImage: image, size: .zero)
-        iv.image = shown
+        iv.image = NSImage(cgImage: image, size: .zero)
         natural = CGSize(width: image.width, height: image.height)
         self.turns = turns
         refit()
-        if let onText, ImageAnalyzer.isSupported { analyze(shown, onText) }
+        guard let onText, analysable else { return }
+        let work = DispatchWorkItem { [weak self] in   // takes the image from the view, so nothing holds it while waiting
+            guard let self, let shown = self.iv.image else { return }
+            self.analyze(shown, onText)
+        }
+        settle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + kOCRSettle, execute: work)
     }
 
     /// Drop the image once the host leaves the screen.
     func clear() { axis = nil; iv.image = nil; dropText() }
 
     private func dropText() {
+        settle?.cancel(); settle = nil
         analysisTask?.cancel(); analysisTask = nil; nextAnalysis = nil
         liveText.analysis = nil
     }
@@ -283,7 +293,7 @@ final class PDFHost: NSView, Zoomable {
         sep.isHidden = !multi
         railW.constant = multi ? PageRail.width : 0
         pdf.document = doc
-        if multi { rail.show(doc, turns: 0) } else { rail.clear() }
+        if multi { rail.show(doc) } else { rail.clear() }
         layoutSubtreeIfNeeded()
         if let clip = pdf.documentView?.enclosingScrollView?.contentView {   // scrolling moves its bounds
             clip.postsBoundsChangedNotifications = true
@@ -320,13 +330,18 @@ final class PDFHost: NSView, Zoomable {
         pdf.go(to: PDFDestination(page: page, at: NSPoint(x: 0, y: top)))
     }
 
-    func clear() { pdf.document = nil; rail.clear() }
+    func clear() { pdf.document = nil; rail.clear(); twins = [] }
 
-    /// Swap page i for its OCR'd twin (same size, the same look — the rail keeps its thumbnail), keeping the reader's place:
+    // The OCR twins' own one-page documents, kept while their pages are shown: VoiceOver reading a page whose document
+    // was gone crashed PDFKit (a recursive lock in CGPDFPageCopyRootTaggedNode).
+    private var twins: [PDFDocument] = []
+
+    /// Swap page i for its OCR'd twin, `twin`'s one page (same size, the same look — the rail keeps its thumbnail), keeping the reader's place:
     /// PDFKit scrolls to an inserted page, even one far from view.
-    func replacePage(at i: Int, with page: PDFPage) {
-        guard let doc = pdf.document, i < doc.pageCount, let old = doc.page(at: i), let here = pdf.currentDestination,
-              let herePage = here.page else { return }
+    func replacePage(at i: Int, with twin: PDFDocument) {
+        guard let page = twin.page(at: 0), let doc = pdf.document, i < doc.pageCount, let old = doc.page(at: i),
+              let here = pdf.currentDestination, let herePage = here.page else { return }
+        twins.append(twin)
         page.rotation = turns * 90   // the twin is the page as the file shows it: the reader's turns go on top
         // On the swapped page itself the spot moves out of the old page's space into the shown one, then into the twin's.
         let back = herePage === old
@@ -349,7 +364,7 @@ final class PDFHost: NSView, Zoomable {
         turns = (turns + quarters) % 4
         pdf.layoutDocumentView()
         if let here { pdf.go(to: here) }
-        if !rail.isHidden { rail.show(doc, turns: turns) }
+        rail.turn(turns)
     }
 
     // Manual scaleFactor disables autoScales; zoomReset restores fit-width.
@@ -366,15 +381,13 @@ final class PDFHost: NSView, Zoomable {
 
 /// The page map left of a multi-page PDF. Ours, not PDFThumbnailView: that one drew its thumbnails late, one by one, laid
 /// itself out again on every page swapped in (each OCR twin) and missed a rotation — the rail moved under the reader.
-/// Here every page has its slot, shape and label from the start; a thumbnail fills in where it already stands, and a
-/// swapped-in twin (it looks the same) changes nothing.
+/// Here every page has its slot, shape and label from the start; a thumbnail fills in where it already stands, a
+/// swapped-in twin (it looks the same) changes nothing, and Rotate turns the sheets — nothing is drawn again.
 final class PageRail: NSScrollView {
     var onPick: ((Int) -> Void)?
     private let column = Column()
     private var slots: [Slot] = []
     private var selected = -1
-    private weak var shown: PDFDocument?   // whose labels these are: an OCR twin swapped in would read as page 1
-    private var labels: [String] = []
     private let live = OSAllocatedUnfairLock(initialState: 0)   // bumped per show/clear, polled by the render loop
     static let width: CGFloat = 124
     private static let box = NSSize(width: 92, height: 116), cell: CGFloat = 150
@@ -389,17 +402,16 @@ final class PageRail: NSScrollView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Slots for every page at once (the page's shape as shown, its label); thumbnails render off-main from the file —
-    /// the reader's `turns` on top, as on screen — or, for a document made in memory (Word), on main a page per turn.
-    func show(_ doc: PDFDocument, turns: Int) {
+    /// Slots for every page at once (the page's shape as the file shows it, its label); thumbnails render off-main from
+    /// the file, or, for a document made in memory (Word), on main a page per turn. The reader's turns: turn(_:).
+    func show(_ doc: PDFDocument) {
         let token = live.withLock { $0 += 1; return $0 }
-        if doc !== shown { shown = doc; labels = (0..<doc.pageCount).map { doc.page(at: $0)?.label ?? "\($0 + 1)" } }
         slots.forEach { $0.removeFromSuperview() }
         slots = (0..<doc.pageCount).map { i in
             let page = doc.page(at: i)
             let r = page?.bounds(for: .cropBox).applying(CGAffineTransform(rotationAngle: CGFloat(page?.rotation ?? 0) * .pi / 180))
             let s = Slot(frame: NSRect(x: 0, y: CGFloat(i) * Self.cell, width: Self.width, height: Self.cell),
-                         aspect: r.map { $0.width / max($0.height, 1) } ?? 0.75, box: Self.box, label: i < labels.count ? labels[i] : "\(i + 1)")
+                         aspect: r.map { $0.width / max($0.height, 1) } ?? 0.75, box: Self.box, label: page?.label ?? "\(i + 1)")
             s.pick = { [weak self] in self?.onPick?(i) }
             column.addSubview(s)
             return s
@@ -416,7 +428,6 @@ final class PageRail: NSScrollView {
                     guard current() else { return }
                     autoreleasepool {
                         guard let p = own.page(at: i) else { return }
-                        p.rotation = (p.rotation + turns * 90) % 360
                         let image = PageRail.render(p, size)
                         DispatchQueue.main.async { if current() { self.fill(i, image) } }
                     }
@@ -450,10 +461,13 @@ final class PageRail: NSScrollView {
         column.scrollToVisible(slots[i].frame)
     }
 
+    /// The reader's quarter turns (PDFHost.turns) on every sheet.
+    func turn(_ turns: Int) { slots.forEach { $0.turns = turns } }
+
     func clear() {
         live.withLock { $0 += 1 }
         slots.forEach { $0.removeFromSuperview() }
-        slots = []; selected = -1; shown = nil
+        slots = []; selected = -1
     }
 
     private final class Column: NSView { override var isFlipped: Bool { true } }
@@ -462,8 +476,10 @@ final class PageRail: NSScrollView {
     private final class Slot: NSView {
         let thumb = NSImageView()
         private let label = NSTextField(labelWithString: "")
+        private let aspect: CGFloat, box: NSSize   // the page's shape as the file shows it; the room for its sheet
         var pick: () -> Void = {}
         var isCurrent = false { didSet { needsDisplay = true } }
+        var turns = 0 { didSet { placeThumb() } }
         // The colors resolve here, in the view's appearance — AppKit calls this again when the system switches.
         // The sheet's hairline edge: in light a white page on the white rail has none of its own.
         override var wantsUpdateLayer: Bool { true }
@@ -473,18 +489,29 @@ final class PageRail: NSScrollView {
         }
 
         init(frame: NSRect, aspect: CGFloat, box: NSSize, label text: String) {
+            self.aspect = aspect; self.box = box
             super.init(frame: frame)
             wantsLayer = true; layer?.cornerRadius = 8
-            let w = min(box.width, box.height * aspect), h = min(box.height, box.width / aspect)
-            thumb.frame = NSRect(x: (frame.width - w) / 2, y: 10 + (box.height - h) / 2, width: w, height: h)
             thumb.imageScaling = .scaleProportionallyUpOrDown
             thumb.wantsLayer = true; thumb.layer?.backgroundColor = NSColor.white.cgColor; thumb.layer?.borderWidth = 1
+            placeThumb()
             label.stringValue = text
             label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor; label.alignment = .center
             label.frame = NSRect(x: 0, y: 10 + box.height + 6, width: frame.width, height: 16)
             addSubview(thumb); addSubview(label)
         }
         required init?(coder: NSCoder) { fatalError() }
+
+        /// The sheet fitted in the box as shown; the thumbnail keeps the file's way up and is turned about its centre,
+        /// as ImageHost turns its image.
+        private func placeThumb() {
+            let odd = turns % 2 != 0, shown = odd ? 1 / aspect : aspect
+            let w = min(box.width, box.height * shown), h = min(box.height, box.width / shown)
+            thumb.frameCenterRotation = 0
+            thumb.frame = NSRect(x: (frame.width - (odd ? h : w)) / 2, y: 10 + (box.height - (odd ? w : h)) / 2,
+                                 width: odd ? h : w, height: odd ? w : h)
+            thumb.frameCenterRotation = CGFloat(90 * turns)   // counter-clockwise in AppKit's terms — clockwise in a flipped view
+        }
         override var isFlipped: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }   // the panel is never key
         override func mouseDown(with event: NSEvent) { pick() }
@@ -624,8 +651,7 @@ final class InfoCardHost: NSView {
     }
 
     /// Name immediately; type/count/date next (cheap), off-main. A folder's size then fills in while
-    /// it is summed: the last known size at once, a growing "> size" during the walk, the exact one at the end.
-    /// Several urls = several folders: one card, items and size summed, no date.
+    /// it is summed (showSize). Several urls = several folders: one card, items and size summed, no date.
     func load(_ urls: [URL]) {
         let tk = token.withLock { $0 += 1; return $0 }
         let live: @Sendable () -> Bool = { [token] in token.withLock { $0 } == tk }
@@ -662,23 +688,16 @@ final class InfoCardHost: NSView {
             let hidden = entries.filter { (try? $0.resourceValues(forKeys: [.isHiddenKey]).isHidden) ?? false }.count
             let items = entries.count - hidden
             let count = "\(items) item\(items == 1 ? "" : "s")"
-            let key = paths.joined(separator: "\n")
-            let known = self.sizeCache.withLock { $0[key] }
-            show(known.map { "\(Self.bytes($0)) · \(count)" } ?? count, date)
             if hidden > 0, !Self.finderShowsHidden {
                 let hint = "\(hidden) hidden item\(hidden == 1 ? "" : "s") · ⇧⌘. toggles them in Finder"
                 DispatchQueue.main.async { if live() { self.hintField.stringValue = hint } }
             }
-            let total = Self.diskUsage(paths, live: live) { partial in
-                if known == nil { show("> \(Self.bytes(partial)) · \(count)", nil) }   // a cached size never steps back to a partial one
-            }
-            guard let total else { return }
-            self.sizeCache.withLock { if $0.count >= 256 { $0.removeAll() }; $0[key] = total }
-            show("\(Self.bytes(total)) · \(count)", nil)
+            self.showSize(paths, live: live) { size in show(size.map { "\($0) · \(count)" } ?? count, date) }
         }
     }
 
     /// Files with folders, or more than kBrowseLimit files: how many of each kind and their dates at once, then the size summed like a folder's.
+    /// An item's kind is read once per modification: the selection growing or shrinking reads only what joined it.
     func summarize(_ urls: [URL]) {
         let tk = token.withLock { $0 += 1; return $0 }
         let live: @Sendable () -> Bool = { [token] in token.withLock { $0 } == tk }
@@ -689,14 +708,17 @@ final class InfoCardHost: NSView {
         walkQueue.async {
             var kinds: [String: Int] = [:], folders = 0
             var oldest = Date.distantFuture, newest = Date.distantPast
+            let known = self.kindCache.withLock { $0 }
+            var read: [String: (date: Date?, kind: String)] = [:]   // this selection's: the next one's cache
             for url in urls {
-                guard live() else { return }
-                let kind = Self.kindName(url.path)
+                guard live() else { self.kindCache.withLock { [read] in $0.merge(read) { $1 } }; return }
+                let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                let kind = known[url.path].flatMap { $0.date == d ? $0.kind : nil } ?? Self.kindName(url.path)
+                read[url.path] = (d, kind)
                 if kind == "folder" { folders += 1 } else { kinds[kind, default: 0] += 1 }
-                if let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate {
-                    oldest = min(oldest, d); newest = max(newest, d)
-                }
+                if let d { oldest = min(oldest, d); newest = max(newest, d) }
             }
+            self.kindCache.withLock { [read] in $0 = read }
             let files = urls.count - folders
             let name = [files > 0 ? Self.count(files, "file") : nil, folders > 0 ? Self.count(folders, "folder") : nil]
                 .compactMap { $0 }.joined(separator: ", ")
@@ -716,15 +738,7 @@ final class InfoCardHost: NSView {
                     self.dateField.stringValue = [size, range].filter { !$0.isEmpty }.joined(separator: " · ")
                 }
             }
-            let key = paths.joined(separator: "\n")
-            let known = self.sizeCache.withLock { $0[key] }
-            show(known.map(Self.bytes) ?? "")
-            let total = Self.diskUsage(paths, live: live) { partial in
-                if known == nil { show("> \(Self.bytes(partial))") }
-            }
-            guard let total else { return }
-            self.sizeCache.withLock { if $0.count >= 256 { $0.removeAll() }; $0[key] = total }
-            show(Self.bytes(total))
+            self.showSize(paths, live: live) { show($0 ?? "") }
         }
     }
 
@@ -748,21 +762,54 @@ final class InfoCardHost: NSView {
         }
     }
 
-    private let sizeCache = OSAllocatedUnfairLock(initialState: [String: Int64]())   // folder(s) → last complete size
+    // An item's summary kind and the modification it was read at: the last summary's items.
+    private let kindCache = OSAllocatedUnfairLock(initialState: [String: (date: Date?, kind: String)]())
+    // Each root's last complete size and whether it holds a hard-linked file, stamped with the session it was walked in
+    // (a session: the card's stay on screen, ended by clear()).
+    private let sizes = OSAllocatedUnfairLock(initialState: (session: 0, roots: [String: (bytes: Int64, linked: Bool, session: Int)]()))
 
     nonisolated private static func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
+    /// The size line's value: the last known one at once, a growing "> size" during the walk, the exact one at the end.
+    /// In a selection of several, a root walked since the card came on screen isn't walked again — the selection
+    /// changing around it isn't the folder changing — unless it holds a hard-linked file that another root here may
+    /// hold too (a link counts once). A folder shown on its own is walked on every visit: it may be filling.
+    nonisolated private func showSize(_ paths: [String], live: () -> Bool, _ show: (String?) -> Void) {
+        let (session, known) = sizes.withLock { s in (s.session, paths.map { s.roots[$0] }) }
+        let last = known.contains { $0 == nil } ? nil : known.reduce(Int64(0)) { $0 + $1!.bytes }
+        show(last.map(Self.bytes))
+        var kept: Int64 = 0, walk: [String] = [], linked: [(path: String, bytes: Int64)] = []
+        for (path, root) in zip(paths, known) {
+            guard let root, root.session == session, paths.count > 1 else { walk.append(path); continue }
+            if root.linked { linked.append((path, root.bytes)) } else { kept += root.bytes }
+        }
+        if walk.count + linked.count > 1 { walk += linked.map(\.path) } else { kept += linked.first?.bytes ?? 0 }
+        guard !walk.isEmpty else { return show(Self.bytes(kept)) }
+        guard let walked = Self.diskUsage(walk, live: live, progress: { partial in
+            if last == nil { show("> \(Self.bytes(kept + partial))") }   // a known size never steps back to a partial one
+        }) else { return }
+        sizes.withLock { s in
+            if s.roots.count > 4096 { s.roots = s.roots.filter { $0.value.session == session } }   // older sessions' go first
+            for (path, root) in walked.roots { s.roots[path] = (root.bytes, root.linked, session) }
+        }
+        show(Self.bytes(kept + walked.total))
+    }
+
     /// Bytes on disk like `du -x`: a hard-linked file once (conda envs link into pkgs — summing paths counted
     /// a project twice), mounted volumes not entered. fts reads stat in bulk: 4–8× the URL enumerator.
-    /// Several roots share one walk: a hard link across them counts once (none is nested — previewTarget).
+    /// Several roots share one walk: a hard link across them counts once (none is nested — previewTarget). Each root's
+    /// own size comes back too, and whether it holds a hard-linked file — one another root may hold as well.
     /// `progress` gets the running sum every kFolderSizeTick; nil once `live` turns false.
-    nonisolated private static func diskUsage(_ paths: [String], live: () -> Bool, progress: (Int64) -> Void) -> Int64? {
+    nonisolated private static func diskUsage(_ paths: [String], live: () -> Bool, progress: (Int64) -> Void)
+        -> (total: Int64, roots: [String: (bytes: Int64, linked: Bool)])? {
         var argv: [UnsafeMutablePointer<CChar>?] = paths.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         guard let fts = fts_open(&argv, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil) else { return nil }
         defer { fts_close(fts) }
         // Roots may sit on different volumes, so an identity is (device, inode).
         var total: Int64 = 0, n = 0, seenLinked: [dev_t: Set<ino_t>] = [:]
+        var roots: [String: (bytes: Int64, linked: Bool)] = [:], root: String?, rootBytes: Int64 = 0, rootLinked: [dev_t: Set<ino_t>] = [:]
+        func endRoot() { if let root { roots[root] = (rootBytes, !rootLinked.isEmpty) } }
         var tick = Date() + kFolderSizeTick
         while let e = fts_read(fts) {
             n += 1
@@ -770,24 +817,34 @@ final class InfoCardHost: NSView {
                 guard live() else { return nil }   // card moved to another file / panel hid
                 if Date() > tick { progress(total); tick = Date() + kFolderSizeTick }
             }
-            switch Int32(e.pointee.fts_info) {
+            let info = Int32(e.pointee.fts_info)
+            if Int32(e.pointee.fts_level) == FTS_ROOTLEVEL, info != FTS_DP {   // the roots come one after another
+                endRoot(); root = String(cString: e.pointee.fts_path); rootBytes = 0; rootLinked = [:]
+            }
+            switch info {
             case FTS_DP, FTS_NS, FTS_NSOK, FTS_ERR: continue   // post-order repeat of a dir / no stat
             default: break
             }
             guard let st = e.pointee.fts_statp?.pointee else { continue }
-            if st.st_nlink > 1, (st.st_mode & S_IFMT) != S_IFDIR, !seenLinked[st.st_dev, default: []].insert(st.st_ino).inserted { continue }
-            total += Int64(st.st_blocks) * 512
+            let bytes = Int64(st.st_blocks) * 512
+            guard st.st_nlink > 1, (st.st_mode & S_IFMT) != S_IFDIR else { rootBytes += bytes; total += bytes; continue }
+            if rootLinked[st.st_dev, default: []].insert(st.st_ino).inserted { rootBytes += bytes }
+            if seenLinked[st.st_dev, default: []].insert(st.st_ino).inserted { total += bytes }
         }
-        return total
+        endRoot()
+        return (total, roots)
     }
 
-    /// Stop a running folder walk once the card leaves the screen.
-    func clear() { token.withLock { $0 += 1 } }
+    /// Stop a running folder walk once the card leaves the screen; the next showing walks its folders afresh.
+    func clear() { token.withLock { $0 += 1 }; sizes.withLock { $0.session += 1 }; kindCache.withLock { $0 = [:] } }
 }
 
 // ── Code/text, markdown and notebooks render inside ONE long-lived page shell: hljs + marked are parsed
 // once per shell load, then each file is pushed in as data (callAsyncJavaScript arguments, never spliced
 // into JS source) instead of navigating to a fresh ~1.2 MB document that re-ships the 160 KB of libraries.
+// While it is up, a whole document of ours (csv, a one-sheet grid, archive, icons — not kOwnPage) goes in too (T.doc): its
+// style rules the whole page while it is shown and leaves with it, its meta and body tags are inert in a fragment, and #root steps out of the layout
+// (display:contents), so it lays out as on a page of its own — and the shell stays for the next code file.
 //
 // Rows and the gutter are whole px (--lh, --gw), and one background on .cv paints the gutter + divider in both modes: Wrap moves nothing.
 // Both modes draw the same gutter — 14 | number | 17 (its last px the divider) = --gut, then 18 to the text.
@@ -822,6 +879,7 @@ private func shellHTML() -> String {
     body.ww .num .ln{padding-left:calc(var(--gut) + 18px)}
     body.ww .num .ln::before{content:attr(data-n);display:inline-block;width:var(--gw);padding:0 17px 0 14px;
       margin:0 18px 0 calc(-1*(var(--gut) + 18px));text-align:right;color:var(--fg2)}
+    body.doc #root{display:contents}
     """
     // Page refs are taken once: markup inside a file (id=/name= clobbering) can't redirect later renders.
     let shell = """
@@ -845,7 +903,8 @@ private func shellHTML() -> String {
     md:function(text){show('','<div class="md">'+marked.parse(text,{breaks:true})+'</div>');hl('pre code');},
     nb:function(html){show('',html);R.querySelectorAll('.mdcell').forEach(function(c){var t=c.querySelector('.mdsrc');
     var d=document.createElement('div');d.className='md';d.innerHTML=marked.parse(t.value,{breaks:true});c.appendChild(d);t.remove();});
-    hl('.code code');}};
+    hl('.code code');},
+    doc:function(html){show('doc',html);}};
     """
     return htmlDoc(kPageCSS + kHLCSS + kSpinnerCSS + kMarkdownCSS + kNotebookCSS + code,
                    body: "<div id=\"root\"></div>", scripts: [kHLJS, kMarked, shell])
@@ -869,8 +928,8 @@ private func lineCount(_ text: String) -> Int {
     return text.utf8.last.map { $0 == 0x0A ? n : n + 1 } ?? 0
 }
 
-// MARK: - TextWebHost — WKWebView render: our generated pages (code/text/md/ipynb via the shell above;
-// grid/pptx/archive/font as whole documents) and local web pages. Difference from sbarex: our
+// MARK: - TextWebHost — WKWebView render: our generated pages (code/text/md/ipynb and most documents via the shell
+// above; pptx, fonts, svg and workbooks with sheet tabs as pages of their own) and local web pages. Difference from sbarex: our
 // WKWebView allows user-select → text is COPYABLE.
 //
 // Our pages run only our own scripts, load nothing (htmlDoc's CSP) and can't navigate away. A local .html
@@ -950,17 +1009,20 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
         }
     }
 
-    /// Ready HTML (xlsx grid / pptx slides / archive / font / spinner) — selectable, a whole document.
-    /// The office engines build it off-main, here we only load. Reset zoom on document change.
+    /// Ready HTML (csv / xlsx grid / pptx slides / archive / font / svg / icons) — selectable, a whole document built
+    /// off-main: into the shell while it is up, unless htmlDoc wants a page of its own (kOwnPage). With no shell up it
+    /// gets its own page too: loading the shell for it would cost more than the document.
     func loadHTML(_ html: String) {
-        leaveShell(foreign: false)
-        web.loadHTMLString(html, baseURL: nil)
+        if shellUp, !html.hasPrefix(kOwnPage) { shell("T.doc(html)", ["html": html]) } else { page(html) }
     }
 
     /// Placeholder while a document parses off-main (replaces the old file so it isn't shown while the new
     /// one builds) — a spinner that fades in after a short delay, so fast files don't flash it, and a
-    /// heavy file reads as "working" instead of a blank square. CSS-only. Shell kinds use wait().
-    func loading() { loadHTML(htmlDoc(kPageCSS + kSpinnerCSS, body: "<div class=\"sp\"></div>")) }
+    /// heavy file reads as "working" instead of a blank square. CSS-only. Inside the shell when it is up; a page of
+    /// its own otherwise, not a shell load the document may not use. Shell kinds use wait().
+    func loading() {
+        if shellUp { wait() } else { page(htmlDoc(kPageCSS + kSpinnerCSS, body: "<div class=\"sp\"></div>")) }
+    }
 
     /// The same spinner inside the shell — empties the previous file at once, without a navigation.
     func wait() { shell("T.wait()") }
@@ -971,8 +1033,11 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
     func showNotebook(_ html: String) { shell("T.nb(html)", ["html": html]) }
 
     /// Unload the page off-screen: one left in the hidden view kept WebKit's display link spinning (18 GB
-    /// after weeks). Leaves an empty shell (no content, no animation) that the next code/md file reuses.
+    /// after weeks). Leaves an empty shell (no content, no animation) that the next code/md file reuses: loaded here,
+    /// off screen, so that file doesn't wait for it.
     func clear() { shell("T.clear()") }
+
+    private var shellUp: Bool { shellReady || shellNav != nil }   // loaded, or loading
 
     /// Run a shell call now, or (re)load the shell and run the LATEST call once it has loaded.
     private func shell(_ js: String, _ args: [String: Any] = [:]) {
@@ -982,13 +1047,19 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
         if shellNav == nil { shellNav = web.loadHTMLString(shellHTML(), baseURL: nil) }
     }
 
+    /// A whole document of our own, in place of the shell.
+    private func page(_ html: String) {
+        leaveShell(foreign: false)
+        web.loadHTMLString(html, baseURL: nil)
+    }
+
     private func run(_ js: String, _ args: [String: Any]) {
         web.callAsyncJavaScript(js, arguments: args, in: nil, in: .page) { result in
             if case .failure(let e) = result { log("shell \(js) failed: \(e)") }
         }
     }
 
-    /// A whole document replaces the shell: forget it (and any render queued for it) before loading.
+    /// A page of its own replaces the shell: forget it (and any render queued for it) before loading.
     private func leaveShell(foreign: Bool) {
         setForeign(foreign)
         shellReady = false; shellNav = nil; shellCall = nil; pendingPage = nil
