@@ -30,7 +30,7 @@ It builds from source with the Xcode Command Line Tools; nothing else to install
 
 To remove it: `./qldev.sh uninstall` first, then delete QuickLookDev from the Accessibility list.
 
-## Quick Look vs. QuickLookDev
+## Screenshots
 
 Same file, spacebar in Finder. Stock Quick Look on macOS 26.7 with no third-party Quick Look extensions on the left, QuickLookDev on the right.
 
