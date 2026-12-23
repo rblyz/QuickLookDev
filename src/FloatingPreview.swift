@@ -525,7 +525,9 @@ import WebKit
     private func fitPanel(_ kind: HostKind) {
         guard let vis = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
         let content = NSRect(origin: .zero, size: panelSize(kind, vis.size))
-        var frame = panel.frameRect(forContentRect: content)
+        // The style mask's frame, not the panel's: the provenance strip takes its room from the content, so the panel
+        // doesn't grow 36 pt for the file after a download (the strip was still up when this ran).
+        var frame = NSWindow.frameRect(forContentRect: content, styleMask: panel.styleMask)
         let c = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
         frame.origin = NSPoint(x: c.x - frame.width / 2, y: c.y - frame.height / 2)
         // Clamp to screen — on resize the panel doesn't run off the edge,

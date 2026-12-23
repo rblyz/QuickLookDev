@@ -125,17 +125,11 @@ The daemon is split into modules in `src/` (a single Swift target, compiled by g
 
 ## Stable code signature (grant survives rebuilds)
 
-Ad-hoc signing changes the cdhash on every rebuild, which drops the Accessibility
-grant. The fix is a self-signed `qldev-sign` identity in the login keychain:
-the designated requirement is tied to the cert leaf, not the cdhash, so the grant
-survives any rebuild. `qldev.sh build` signs with it **automatically** (default
-`QLDEV_IDENTITY=qldev-sign`); you don't need to set anything if the
-certificate is already in the keychain.
+An ad-hoc signature changes with every rebuild, and macOS drops the Accessibility grant with it. `qldev.sh build`
+signs with a self-signed `qldev-sign` identity from the login keychain instead (default `QLDEV_IDENTITY=qldev-sign`),
+so the grant survives rebuilds. Nothing to set if the identity is already there.
 
-If the certificate doesn't exist, create it via the CLI (LibreSSL needs legacy p12
-algorithms, otherwise `security import` complains about the MAC). It runs in a
-temporary directory, away from the clone, and deletes the unencrypted key once
-the identity is in the keychain:
+To create it once:
 
 ```bash
 cd "$(mktemp -d)"
@@ -146,14 +140,9 @@ openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 3650 -nod
   -addext "extendedKeyUsage=critical,codeSigning"
 openssl pkcs12 -export -macalg sha1 -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES \
   -inkey key.pem -in cert.pem -out qldev-sign.p12 -passout pass:qldev -name qldev-sign
-security import qldev-sign.p12 -k ~/Library/Keychains/login.keychain-db -P qldev -A -T /usr/bin/codesign
+security import qldev-sign.p12 -k ~/Library/Keychains/login.keychain-db -P qldev -T /usr/bin/codesign
 rm -f key.pem cert.pem qldev-sign.p12
 ```
 
-On the first build after this, macOS asks for your login keychain password on behalf of
-`codesign` ("codesign wants to access key … in your keychain"): enter it and choose
-**Always Allow**, or every build asks again.
-
-A self-signed cert doesn't pass policy trust (`find-identity -p codesigning` won't
-list it — that's normal), but `codesign` still signs with it and TCC matches by the
-designated requirement. Grant Accessibility (and Finder Automation) once and rebuilds keep the grant.
+On the first build macOS asks for the login keychain password for `codesign`: enter it and choose **Always Allow**.
+`security find-identity -p codesigning` doesn't list a self-signed identity; `codesign` signs with it anyway.

@@ -30,7 +30,7 @@ Routing is by extension first, then by the system type of the extension.
 | `.plist`, `.mobileprovision`, `.provisionprofile` | readable XML |
 | `.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2` | font specimen |
 | code by extension: 167 extensions (`.ts`, `.py`, `.toml`, `.service`, `.conf`, `.properties`…); a copy reads as what it copies (`settings.json.backup`, `nginx.conf.bak`, `app.log.1`, `notes.txt~`) | source with line numbers, highlighted for 129 of the extensions; the other 38 (`.dart`, `.scala`, `.tf`…) have no grammar in the bundled highlight.js and show as plain text |
-| `Dockerfile`, `Containerfile`, `Makefile`, `GNUmakefile`, `.env` | highlighted by name (bash, makefile, ini), with line numbers |
+| `Dockerfile`, `Containerfile`, `Makefile`, `GNUmakefile`, `.env` | highlighted by name (dockerfile, makefile, ini), with line numbers |
 | other dotfiles (`.gitignore`, `.zshrc`) and extensionless text (`LICENSE`) | plain text with line numbers |
 | any other extension the system doesn't know, if the content is text (`go.sum`, `.out`, `.cast`) | plain text with line numbers |
 | audio and video | player |

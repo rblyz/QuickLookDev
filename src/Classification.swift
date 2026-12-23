@@ -29,7 +29,7 @@ let kCodeLangByExt: [String: String] = [
     "cpp":"cpp","cc":"cpp","cxx":"cpp","hpp":"cpp","hxx":"cpp","hh":"cpp","m":"objectivec","mm":"objectivec",
     "cs":"csharp","java":"java","kt":"kotlin","kts":"kotlin","php":"php","lua":"lua",
     "pl":"perl","pm":"perl","r":"r","vb":"vbnet",
-    "sh":"bash","bash":"bash","zsh":"bash","ksh":"bash","fish":"bash","dockerfile":"bash","containerfile":"bash","makefile":"makefile","gnumakefile":"makefile",
+    "sh":"bash","bash":"bash","zsh":"bash","ksh":"bash","fish":"bash","dockerfile":"dockerfile","containerfile":"dockerfile","makefile":"makefile","gnumakefile":"makefile",
     "sql":"sql","graphql":"graphql","gql":"graphql","graphqls":"graphql",
     "make":"makefile","mk":"makefile","diff":"diff","patch":"diff","rej":"diff","mdx":"markdown",
     "snap":"javascript","prisma":"plaintext","sol":"plaintext","lock":"plaintext",
