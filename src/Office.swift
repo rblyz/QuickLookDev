@@ -549,18 +549,20 @@ func xlsxToHTML(_ path: String, rowLimit: Int = 5000, cancelled: () -> Bool = { 
 // sticky on top, row numbers sticky on the left), zebra, ellipsis+tooltip, per-sheet separation. ──
 struct SheetGrid { var name: String; var rows: [[Int: String]]; var maxCol: Int }
 
-/// One sheet → its <table> + the row-number overlay (see gridCSS).
-private func sheetTable(_ sh: SheetGrid) -> String {
+/// One sheet → its <table> + the row-number overlay (see gridCSS). `header`: a CSV's first line, the sticky top row in
+/// place of the column letters — numbered 1 like the file's own line, the rows under it from 2.
+func sheetTable(_ sh: SheetGrid, header: [String]? = nil) -> String {
     let cols = max(sh.maxCol, 0) + 1   // gridCells caps it at kMaxGridCols
+    let first = header == nil ? 1 : 2
     var h = ""
     h.reserveCapacity(sh.rows.count * min(cols, kMaxGridCols) * 16)   // ~1 realloc instead of ~20 on a multi-MB sheet
-    h += "<div class=\"sheet\"><table class=\"rn\"><thead><tr><th class=\"corner\">&nbsp;</th></tr></thead><tbody>"
-    for ri in sh.rows.indices { h += "<tr><td class=\"rownum\">\(ri + 1)</td></tr>" }
-    h += "</tbody></table><table class=\"grid\"><thead><tr><th class=\"corner\"></th>"
-    h += gridCells(cols, "th", colLetters)
+    h += "<div class=\"sheet\"><table class=\"rn\"><thead><tr><th class=\"corner\">\(header == nil ? "&nbsp;" : "1")</th></tr></thead><tbody>"
+    for ri in sh.rows.indices { h += "<tr><td class=\"rownum\">\(ri + first)</td></tr>" }
+    h += "</tbody></table><table class=\"grid\"><thead><tr><th class=\"corner\">\(header == nil ? "" : "1")</th>"
+    h += header.map { top in gridCells(cols, "th") { $0 < top.count ? top[$0] : "" } } ?? gridCells(cols, "th", colLetters)
     h += "</tr></thead><tbody>"
     for (ri, map) in sh.rows.enumerated() {
-        h += "<tr><td class=\"rownum\">\(ri + 1)</td>"
+        h += "<tr><td class=\"rownum\">\(ri + first)</td>"
         h += gridCells(cols) { map[$0] ?? "" }
         h += "</tr>"
     }

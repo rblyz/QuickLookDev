@@ -100,7 +100,7 @@ QuickLookDev recognises the text on scanned PDF pages — the pages on screen, a
 | **Word** `.doc`, `.docx`, `.rtf` | real pages with a thumbnail rail; tables and images kept |
 | **Spreadsheets** `.xlsx`, `.xls` | an Excel-style grid: column letters, row numbers, number and date formats |
 | **Presentations** `.pptx` | laid-out slides with theme colors and a thumbnail rail |
-| **CSV / TSV** | a grid with a sticky header |
+| **CSV / TSV** | a grid with a sticky header and row numbers, as the file's lines |
 | **Archives** `.zip`, `.tar`, `.gz`, `.7z`, … | a file tree with sizes, folders folded |
 | **Property lists** `.plist`, `.mobileprovision` | binary or CMS-wrapped plists as readable, highlighted XML |
 | **PDF** | page rail, pinch zoom, rotate; scanned pages get a text layer (OCR) |

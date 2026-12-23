@@ -71,11 +71,9 @@ func delimitedToHTML(_ path: String, rowLimit: Int = 5000) -> String? {
     let rows = parseDelimited(raw, delimiter: delim)
     guard let header = rows.first else { return nil }
     let width = rows.map { $0.count }.max() ?? 0   // every row padded to the widest
-    func cells(_ r: [String], _ tag: String) -> String { gridCells(width, tag) { $0 < r.count ? r[$0] : "" } }
-    var body = "<thead><tr>\(cells(header, "th"))</tr></thead><tbody>"
-    for r in rows.dropFirst().prefix(rowLimit) { body += "<tr>\(cells(r, "td"))</tr>" }
-    body += "</tbody>"
-    return htmlDoc(kPageCSS + gridCSS(), body: "<table>\(body)</table>")
+    // The spreadsheet grid, row numbers and all, with the first line as its sticky header.
+    let body = rows.dropFirst().prefix(rowLimit).map { r in Dictionary(uniqueKeysWithValues: r.enumerated().map { ($0.offset, $0.element) }) }
+    return htmlDoc(kPageCSS + gridCSS(), body: sheetTable(SheetGrid(name: "", rows: body, maxCol: width - 1), header: header))
 }
 
 // ── Archive → file tree (zip/tar/gz/7z…) ────────────────────────────────────
