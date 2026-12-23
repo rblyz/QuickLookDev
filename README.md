@@ -6,7 +6,7 @@
 
 ![TypeScript in Quick Look and in QuickLookDev](docs/screenshots/typescript.png)
 
-## Why it beats stock Quick Look
+## Features
 
 - **TypeScript `.ts` / `.mts`** — the source with highlighting and line numbers, not a bare icon
 - **Markdown out of the box** — headings, tables, highlighted code; no separate Markdown extension to install
@@ -32,7 +32,7 @@ To remove it: `./qldev.sh uninstall` first, then delete QuickLookDev from the Ac
 
 ## Quick Look vs. QuickLookDev
 
-Same file, spacebar in Finder. Stock Quick Look on macOS 26.7 with no third-party Quick Look extensions on the left, QuickLookDev on the right. The full comparison, including where the two are on par: [docs/vs-quick-look.md](docs/vs-quick-look.md).
+Same file, spacebar in Finder. Stock Quick Look on macOS 26.7 with no third-party Quick Look extensions on the left, QuickLookDev on the right.
 
 ### Markdown, rendered — no plugin needed
 
