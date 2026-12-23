@@ -29,7 +29,7 @@ let kCodeLangByExt: [String: String] = [
     "cpp":"cpp","cc":"cpp","cxx":"cpp","hpp":"cpp","hxx":"cpp","hh":"cpp","m":"objectivec","mm":"objectivec",
     "cs":"csharp","java":"java","kt":"kotlin","kts":"kotlin","php":"php","lua":"lua",
     "pl":"perl","pm":"perl","r":"r","vb":"vbnet",
-    "sh":"bash","bash":"bash","zsh":"bash","ksh":"bash","fish":"bash","dockerfile":"bash","containerfile":"bash",
+    "sh":"bash","bash":"bash","zsh":"bash","ksh":"bash","fish":"bash","dockerfile":"bash","containerfile":"bash","makefile":"makefile","gnumakefile":"makefile",
     "sql":"sql","graphql":"graphql","gql":"graphql","graphqls":"graphql",
     "make":"makefile","mk":"makefile","diff":"diff","patch":"diff","rej":"diff","mdx":"markdown",
     "snap":"javascript","prisma":"plaintext","sol":"plaintext","lock":"plaintext",
@@ -333,7 +333,8 @@ func isCodeFile(_ path: String) -> Bool {
     if codeLanguage(for: path) != nil || isDotfile(path) { return true }
     let ext = fileExt(path)
     if ext.isEmpty { return true }   // Dockerfile/Makefile/LICENSE — opened as text → numbers
-    return UTType(filenameExtension: ext)?.conforms(to: .sourceCode) ?? false   // fallback: any SRC
+    // Any SRC; an extension macOS doesn't know (go.sum, .out) reads as a source file too.
+    return UTType(filenameExtension: ext).map { $0.isDynamic || $0.conforms(to: .sourceCode) } ?? true
 }
 
 let kMarkdownExts: Set<String> = ["md", "markdown", "mdown", "mkd", "mdwn"]

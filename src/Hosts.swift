@@ -844,7 +844,10 @@ private func shellHTML() -> String {
 
 /// A code/text FILE → its text + hljs language for showCode + its line count for the title. Minified JSON pretty-printed.
 func codeSource(_ path: String) -> (text: String, language: String, lines: Int) {
-    let lang = codeLanguage(for: path) ?? "plaintext"
+    // No extension: the name says the language (Dockerfile, Makefile, .env) — for highlighting only, its content routed it.
+    let name = (path as NSString).lastPathComponent.lowercased()
+    let byName = fileExt(path).isEmpty ? kCodeLangByExt[name.hasPrefix(".") ? String(name.dropFirst()) : name] : nil
+    let lang = codeLanguage(for: path) ?? byName ?? "plaintext"
     var raw = readTextPrefix(path, maxBytes: kMaxPreviewBytes) ?? "(unable to read file as text)"
     if lang == "json", let pretty = prettyJSON(raw) { raw = pretty }   // jsonc/json5/ndjson won't parse → as-is
     return (raw, lang, lineCount(raw))
