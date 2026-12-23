@@ -139,13 +139,16 @@ func iconSizes(_ path: String) -> [(index: Int, width: Int, height: Int)] {
 }
 
 /// Every size of an icon file side by side, each labelled with its pixels: is there a 16×16 for the browser tab, does
-/// the small one hold up. Shown one image pixel to one point, pixelated — no smoothing hides a blurry small size;
-/// past 256 pt a size is scaled down to fit. A checkerboard shows the transparency.
+/// the small one hold up. Shown one image pixel to one point, pixelated — no smoothing hides a blurry small size.
+/// Sizes past 256 are named, not drawn: fitted to 256 pt they'd look the same as 256×256 (a file with nothing smaller
+/// draws its smallest). A checkerboard shows the transparency.
 func iconSizesHTML(_ path: String) -> (html: String, count: Int)? {
     let sizes = iconSizes(path)
     guard sizes.count > 1, let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+    let fits = sizes.filter { max($0.width, $0.height) <= 256 }
+    let drawn = fits.isEmpty ? [sizes[0]] : fits
     var cells = ""
-    for s in sizes {
+    for s in drawn {
         guard let img = CGImageSourceCreateImageAtIndex(src, s.index, nil),
               let png = NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:]) else { continue }
         let k = min(1, 256 / Double(max(s.width, s.height)))
@@ -153,11 +156,16 @@ func iconSizesHTML(_ path: String) -> (html: String, count: Int)? {
         cells += "<figure><img src=\"\(dataURI("image/png", png))\" style=\"width:\(Int(w))px;height:\(Int(h))px\(k == 1 ? ";image-rendering:pixelated" : "")\">"
             + "<figcaption>\(s.width)×\(s.height)</figcaption></figure>"
     }
+    let named = sizes.filter { s in !drawn.contains { $0.index == s.index } }
+    if !named.isEmpty {
+        cells += "<p>Also in the file: " + named.map { "\($0.width)×\($0.height)" }.joined(separator: " · ") + "</p>"
+    }
     let css = kDarkCSS + """
     body{padding:28px 32px;display:flex;flex-wrap:wrap;align-items:flex-end;gap:28px 36px}
     figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px}
     img{background:repeating-conic-gradient(#3a3a3c 0 25%,#2c2c2e 0 50%) 0 0/8px 8px}
-    figcaption{font:12px/1 \(kSansFont);color:\(kTheme.fg2);font-variant-numeric:tabular-nums}
+    figcaption,p{font:12px/1 \(kSansFont);color:\(kTheme.fg2);font-variant-numeric:tabular-nums}
+    p{flex-basis:100%;margin:0}
     """
     return (htmlDoc(css, body: cells), sizes.count)
 }

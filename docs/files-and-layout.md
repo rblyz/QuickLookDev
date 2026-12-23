@@ -37,7 +37,7 @@ Routing is by extension first, then by the system type of the extension.
 | `.pdf` | PDF with a thumbnail rail and Rotate; scanned pages on screen get an OCR text layer once scrolling stops for a second, whichever way up they were scanned |
 | images, including `.heic`, real `.gif` | image view (zoom, rotate; long screenshots scroll; Live Text) |
 | `.svg` | drawn by WebKit as an image (no scripts), fitted to the panel; zoom; over 32 MB → native Quick Look |
-| `.ico`, `.icns`, `.cur` holding several sizes | every size side by side, labelled, pixel-sharp (one size: the image view) |
+| `.ico`, `.icns`, `.cur` holding several sizes | every size up to 256×256 side by side, labelled, pixel-sharp; larger sizes listed by name (one size: the image view) |
 | archives the system `tar` can list (`.zip`, `.tar`, `.tar.gz`, `.7z`, `.jar`…) | file tree, folders folded below the top level |
 | `.html`, `.htm` | the page itself: scripts and remote resources load; fetch/XHR, sockets, beacons and forms are blocked |
 | any other text type | plain text, selectable |

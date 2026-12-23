@@ -48,7 +48,7 @@ Every type, the engine behind it and what it shows:
 | **Property lists** (`.plist`) | `plutil` | binary or XML plist → readable, highlighted XML |
 | **Provisioning** (`.mobileprovision`/`.provisionprofile`) | `security cms -D` | CMS-wrapped plist decoded to readable XML |
 | **PDF** | `PDFView` + own page rail | page map (every page in place from the first frame), pinch zoom, **rotate**, copyable; **scanned pages get an OCR text layer** (Vision), about a second a page, for the pages on screen — at once, and again whenever scrolling stops for a second; pages scrolled past aren't read, `Cmd+A` reads them all — upside-down and sideways scans too, and a scan lying sideways lights the Rotate button, which sets it upright in one click |
-| **Icons** (`.ico`/`.icns`/`.cur`) | ImageIO → HTML | **every size** the file holds side by side, labelled, unsmoothed (a favicon's 16/32/48) |
+| **Icons** (`.ico`/`.icns`/`.cur`) | ImageIO → HTML | **every size** up to 256×256 side by side, labelled, unsmoothed (a favicon's 16/32/48); larger sizes listed by name — at 256 pt they'd look the same |
 | **SVG** | WebKit, as an `<img>` | drawn as a browser draws it (AppKit's own SVG renderer misdraws some files), fitted to the panel, zoom; its scripts don't run |
 | **Images** (`.png`/`.jpg`/`.heic`/…) | `NSImageView` + VisionKit | **rotate** + **pinch zoom** (or `Cmd`+scroll), animated GIFs play; long screenshots / panoramas fit the panel width / height and scroll; **Live Text**: text in the image is selectable and copyable |
 | **Audio / video** | `AVPlayerView` | autoplay, correct orientation, **rotate** (video), album art (audio) |

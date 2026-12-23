@@ -57,7 +57,7 @@ The tree without extracting: each folder folds to one line with its file count a
 
 ### Every icon size
 
-`.icns`, `.ico`, `.cur`: every size the file holds, side by side and labelled, one pixel to one point — a missing or blurry small size shows at once.
+`.icns`, `.ico`, `.cur`: every size up to 256×256 side by side and labelled, one pixel to one point — a missing or blurry small size shows at once. Larger sizes are listed by name.
 
 ![An .icns in Quick Look and in QuickLookDev](docs/screenshots/icons.png)
 
@@ -84,7 +84,7 @@ Windows-1251, KOI8-R, UTF-16 without a BOM, Shift_JIS, GBK, Big5 and more are de
 | **Property lists** `.plist`, `.mobileprovision` | binary or CMS-wrapped plists as readable, highlighted XML |
 | **PDF** | page rail, pinch zoom, rotate; scanned pages get an OCR text layer |
 | **Images** | rotate, pinch zoom, animated GIFs, long screenshots scroll, Live Text |
-| **Icons** `.ico`, `.icns`, `.cur` | every size the file holds, side by side |
+| **Icons** `.ico`, `.icns`, `.cur` | every size up to 256×256 side by side; larger ones listed |
 | **SVG** | drawn as a browser draws it; its scripts don't run |
 | **Fonts** `.ttf`, `.otf`, `.ttc`, `.woff`, `.woff2` | a specimen: glyphs, sample text, the family's styles |
 | **Audio / video** | autoplay, rotate (video), album art (audio) |
