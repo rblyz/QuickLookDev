@@ -225,15 +225,16 @@ final class PDFHost: NSView, Zoomable {
     private var settle: DispatchWorkItem?
     private var clipObserver: NSObjectProtocol?
     private let rail = PageRail()
-    private let sep = NSView()   // 1px divider so the thumbnail zone reads as its own scroll area
+    private let sep = NSBox()   // 1px divider so the thumbnail zone reads as its own scroll area
     private var railW: NSLayoutConstraint!
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         pdf.displayMode = .singlePageContinuous
         pdf.displaysPageBreaks = true
+        pdf.pageBreakMargins = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)   // a grey frame round each page
         pdf.autoScales = true                       // fit-WIDTH in continuous + auto-refit on panel resize
-        pdf.backgroundColor = .windowBackgroundColor
+        pdf.backgroundColor = .underPageBackgroundColor   // grey behind white pages, as Quick Look and Preview draw it
         // Private: PDFKit's own OCR of page images — +140 MB and ~1 s a page for text no selection reaches (ocrTextLayer does it).
         if pdf.responds(to: Selector(("setDocumentAnalysisEnabled:"))) { pdf.setValue(false, forKey: "documentAnalysisEnabled") }
 
@@ -248,8 +249,9 @@ final class PDFHost: NSView, Zoomable {
             }
         }
 
-        sep.wantsLayer = true
-        sep.layer?.backgroundColor = NSColor(white: 1, alpha: 0.1).cgColor   // semi-transparent hairline
+        // The separator color, drawn in the current appearance. A .custom box, not a .separator one: that claims a 1 pt
+        // height at hugging 750 and squeezed the whole panel down to it.
+        sep.boxType = .custom; sep.titlePosition = .noTitle; sep.borderWidth = 0; sep.fillColor = .separatorColor
         rail.translatesAutoresizingMaskIntoConstraints = false
         pdf.translatesAutoresizingMaskIntoConstraints = false
         sep.translatesAutoresizingMaskIntoConstraints = false
@@ -461,7 +463,14 @@ final class PageRail: NSScrollView {
         let thumb = NSImageView()
         private let label = NSTextField(labelWithString: "")
         var pick: () -> Void = {}
-        var isCurrent = false { didSet { layer?.backgroundColor = isCurrent ? NSColor(white: 1, alpha: 0.12).cgColor : nil } }
+        var isCurrent = false { didSet { needsDisplay = true } }
+        // The colors resolve here, in the view's appearance — AppKit calls this again when the system switches.
+        // The sheet's hairline edge: in light a white page on the white rail has none of its own.
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() {
+            layer?.backgroundColor = isCurrent ? NSColor.systemFill.cgColor : nil
+            thumb.layer?.borderColor = NSColor.separatorColor.cgColor
+        }
 
         init(frame: NSRect, aspect: CGFloat, box: NSSize, label text: String) {
             super.init(frame: frame)
@@ -469,7 +478,7 @@ final class PageRail: NSScrollView {
             let w = min(box.width, box.height * aspect), h = min(box.height, box.width / aspect)
             thumb.frame = NSRect(x: (frame.width - w) / 2, y: 10 + (box.height - h) / 2, width: w, height: h)
             thumb.imageScaling = .scaleProportionallyUpOrDown
-            thumb.wantsLayer = true; thumb.layer?.backgroundColor = NSColor.white.cgColor
+            thumb.wantsLayer = true; thumb.layer?.backgroundColor = NSColor.white.cgColor; thumb.layer?.borderWidth = 1
             label.stringValue = text
             label.font = .systemFont(ofSize: 11); label.textColor = .secondaryLabelColor; label.alignment = .center
             label.frame = NSRect(x: 0, y: 10 + box.height + 6, width: frame.width, height: 16)
@@ -791,7 +800,7 @@ final class InfoCardHost: NSView {
 // Neither is part of the selection: the gutter is user-select:none and pseudo-element text isn't copied.
 private let kSpinnerCSS = """
 .sp{position:fixed;top:50%;left:50%;width:34px;height:34px;margin:-20px 0 0 -20px;border-radius:50%;
-  border:3px solid \(kTheme.border);border-top-color:\(kTheme.link);opacity:0;
+  border:3px solid var(--border);border-top-color:var(--link);opacity:0;
   animation:spin .8s linear infinite,fade .25s ease-out .35s forwards}
 @keyframes spin{to{transform:rotate(360deg)}}@keyframes fade{to{opacity:1}}
 """
@@ -800,10 +809,10 @@ private func shellHTML() -> String {
     let code = """
     .cv{display:flex;min-height:100vh;box-sizing:border-box;--lh:25px;font:15px/var(--lh) \(kMonoFont);--pad:14px 0 calc(var(--lh) + 14px);
       --gw:round(up,calc(var(--nw)*1ch),1px);--gut:calc(var(--gw) + 31px)}
-    .cv.num{background:linear-gradient(to right,transparent calc(var(--gut) - 1px),\(kTheme.border) 0,
-      \(kTheme.border) var(--gut),transparent 0),linear-gradient(to right,\(kTheme.elevated) var(--gut),transparent 0)}
+    .cv.num{background:linear-gradient(to right,transparent calc(var(--gut) - 1px),var(--border) 0,
+      var(--border) var(--gut),transparent 0),linear-gradient(to right,var(--elevated) var(--gut),transparent 0)}
     .gut{flex:none;text-align:right;min-width:var(--gw);padding:var(--pad);padding-left:14px;padding-right:17px;
-      color:\(kTheme.fg2);-webkit-user-select:none;user-select:none}
+      color:var(--fg2);-webkit-user-select:none;user-select:none}
     .gut div{height:var(--lh)}
     .src{flex:1 1 0;min-width:0;overflow-x:auto;padding:var(--pad)}
     .ln{white-space:pre;height:var(--lh);width:max-content;min-width:100%;box-sizing:border-box;padding:0 18px}
@@ -812,7 +821,7 @@ private func shellHTML() -> String {
     body.ww .ln{width:auto;height:auto;white-space:pre-wrap;overflow-wrap:anywhere}
     body.ww .num .ln{padding-left:calc(var(--gut) + 18px)}
     body.ww .num .ln::before{content:attr(data-n);display:inline-block;width:var(--gw);padding:0 17px 0 14px;
-      margin:0 18px 0 calc(-1*(var(--gut) + 18px));text-align:right;color:\(kTheme.fg2)}
+      margin:0 18px 0 calc(-1*(var(--gut) + 18px));text-align:right;color:var(--fg2)}
     """
     // Page refs are taken once: markup inside a file (id=/name= clobbering) can't redirect later renders.
     let shell = """
@@ -838,7 +847,7 @@ private func shellHTML() -> String {
     var d=document.createElement('div');d.className='md';d.innerHTML=marked.parse(t.value,{breaks:true});c.appendChild(d);t.remove();});
     hl('.code code');}};
     """
-    return htmlDoc(kDarkCSS + kHLCSS + kSpinnerCSS + kMarkdownCSS + kNotebookCSS + code,
+    return htmlDoc(kPageCSS + kHLCSS + kSpinnerCSS + kMarkdownCSS + kNotebookCSS + code,
                    body: "<div id=\"root\"></div>", scripts: [kHLJS, kMarked, shell])
 }
 
@@ -886,7 +895,7 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
         web.frame = bounds
         web.autoresizingMask = [.width, .height]
         web.setValue(false, forKey: "drawsBackground")   // no white flash
-        web.appearance = NSAppearance(named: .darkAqua)   // force dark theme (prefers-color-scheme:dark)
+        // No appearance of its own: it inherits the system's, and prefers-color-scheme follows it, live.
         web.navigationDelegate = self
         addSubview(web)
         // A previewed page may load images/css/fonts/scripts — each load is itself a request out (docs/how-it-works.md: the limit) —
@@ -951,7 +960,7 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
     /// Placeholder while a document parses off-main (replaces the old file so it isn't shown while the new
     /// one builds) — a spinner that fades in after a short delay, so fast files don't flash it, and a
     /// heavy file reads as "working" instead of a blank square. CSS-only. Shell kinds use wait().
-    func loading() { loadHTML(htmlDoc(kDarkCSS + kSpinnerCSS, body: "<div class=\"sp\"></div>")) }
+    func loading() { loadHTML(htmlDoc(kPageCSS + kSpinnerCSS, body: "<div class=\"sp\"></div>")) }
 
     /// The same spinner inside the shell — empties the previous file at once, without a navigation.
     func wait() { shell("T.wait()") }
@@ -985,8 +994,8 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
         shellReady = false; shellNav = nil; shellCall = nil; pendingPage = nil
     }
 
-    /// Every document switch, shell or not: zoom back to 1, and a browser's white canvas under a local web page only
-    /// (one with no background of its own is black text on the dark panel) — ours keep the dark one, no white flash.
+    /// Every document switch, shell or not: zoom back to 1, and a browser's canvas under a local web page only (one with
+    /// no background of its own would draw its black text on the panel, dark in Dark Mode) — ours keep the panel's, no white flash.
     private func setForeign(_ on: Bool) {
         web.pageZoom = 1
         if on != foreign { foreign = on; web.setValue(on, forKey: "drawsBackground") }

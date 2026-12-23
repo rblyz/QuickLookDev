@@ -169,21 +169,21 @@ func fontSpecimenHTML(_ path: String) -> String? {
         .compactMap { $0 }.joined(separator: " · ")
 
     let faceWeight = wght.map { ";font-weight:\(Int($0.min)) \(Int($0.max))" } ?? ""
-    let css = kDarkCSS + """
+    let css = kPageCSS + """
     @font-face{font-family:'sp';src:url('\(dataURI(mime, data))') format('\(fmt)')\(faceWeight)}
     .wrap{max-width:920px;margin:0 auto;padding:28px 34px}
     .fam{font:600 20px/1.2 \(kSansFont);margin:0 0 4px}
-    .meta{font:12px/1 \(kSansFont);color:\(kTheme.fg2);margin-bottom:24px}
-    .sec{font:600 11px/1 \(kSansFont);color:\(kTheme.fg2);text-transform:uppercase;letter-spacing:.09em;
-      margin:26px 0 12px;border-top:1px solid \(kTheme.border);padding-top:14px}
+    .meta{font:12px/1 \(kSansFont);color:var(--fg2);margin-bottom:24px}
+    .sec{font:600 11px/1 \(kSansFont);color:var(--fg2);text-transform:uppercase;letter-spacing:.09em;
+      margin:26px 0 12px;border-top:1px solid var(--border);padding-top:14px}
     .row{font-family:'sp';margin:0 0 14px;line-height:1.25;word-break:break-word}
     .scr,.styles{display:flex;flex-wrap:wrap;gap:8px}
-    .axcap{font:12px/1.3 \(kSansFont);color:\(kTheme.fg2);margin-bottom:12px}
-    .sc,.st{border:1px solid \(kTheme.border);border-radius:6px;padding:5px 12px;
-      font:13px/1 \(kSansFont);color:\(kTheme.fg);background:none;-webkit-appearance:none}
+    .axcap{font:12px/1.3 \(kSansFont);color:var(--fg2);margin-bottom:12px}
+    .sc,.st{border:1px solid var(--border);border-radius:6px;padding:5px 12px;
+      font:13px/1 \(kSansFont);color:var(--fg);background:none;-webkit-appearance:none}
     .sc{font-weight:600;cursor:pointer}
     .wt{cursor:pointer}
-    .sc.on,.st.on{border-color:\(kTheme.link);background:rgba(65,156,255,.14)}
+    .sc.on,.st.on{border-color:var(--link);background:color-mix(in srgb,var(--link) 14%,transparent)}
     """
     let body = "<div class=\"wrap\"><div class=\"fam\">\(htmlEscape(name))</div>"
         + "<div class=\"meta\">\(htmlEscape(meta))</div>"

@@ -75,7 +75,7 @@ func delimitedToHTML(_ path: String, rowLimit: Int = 5000) -> String? {
     var body = "<thead><tr>\(cells(header, "th"))</tr></thead><tbody>"
     for r in rows.dropFirst().prefix(rowLimit) { body += "<tr>\(cells(r, "td"))</tr>" }
     body += "</tbody>"
-    return htmlDoc(kDarkCSS + gridCSS(), body: "<table>\(body)</table>")
+    return htmlDoc(kPageCSS + gridCSS(), body: "<table>\(body)</table>")
 }
 
 // ── Archive → file tree (zip/tar/gz/7z…) ────────────────────────────────────
@@ -145,24 +145,24 @@ func archiveToHTML(_ path: String, entryLimit: Int = 10000, cancelled: () -> Boo
     }
     emit(root, "", 0)
     if fileCount > listed { body += "<div class=\"more\">\(fileCount - listed) more files not listed</div>" }
-    let css = kDarkCSS + """
+    let css = kPageCSS + """
     html,body{font:13px/1.6 \(kMonoFont)}
     .hdr{position:sticky;top:0;display:flex;justify-content:space-between;
-      background:\(kTheme.elevated);padding:8px 16px;
-      font:600 11px/1 \(kSansFont);letter-spacing:.06em;color:\(kTheme.fg2);
-      text-transform:uppercase;border-bottom:1px solid \(kTheme.border)}
+      background:var(--elevated);padding:8px 16px;
+      font:600 11px/1 \(kSansFont);letter-spacing:.06em;color:var(--fg2);
+      text-transform:uppercase;border-bottom:1px solid var(--border)}
     .e{display:flex;justify-content:space-between;gap:24px;align-items:baseline;
       padding:2px 16px 2px calc(var(--d)*22px + 30px);white-space:nowrap}
-    .e:hover{background:rgba(255,255,255,0.05)}
+    .e:hover{background:var(--fill3)}
     .nm{overflow:hidden;text-overflow:ellipsis}
     summary{list-style:none;cursor:default}
     summary::-webkit-details-marker{display:none}
-    .dir .nm{font-weight:600;color:\(kTheme.fg)}
+    .dir .nm{font-weight:600;color:var(--fg)}
     .e.dir{padding-left:calc(var(--d)*22px + 16px)}   /* its ▸ fills the 14px a file name is indented by */
-    .dir .nm::before{content:"▸";display:inline-block;width:14px;color:\(kTheme.fg2)}
+    .dir .nm::before{content:"▸";display:inline-block;width:14px;color:var(--fg2)}
     details[open]>.dir .nm::before{content:"▾"}
-    .sz{color:\(kTheme.fg2);font-variant-numeric:tabular-nums;flex:0 0 auto}
-    .more{padding:8px 16px;color:\(kTheme.fg2);font-family:\(kSansFont)}
+    .sz{color:var(--fg2);font-variant-numeric:tabular-nums;flex:0 0 auto}
+    .more{padding:8px 16px;color:var(--fg2);font-family:\(kSansFont)}
     """
     return (htmlDoc(css, body: body), fileCount)
 }

@@ -107,7 +107,7 @@ The daemon is split into modules in `src/` (a single Swift target, compiled by g
 |---|---|
 | `src/main.swift` | Entry point: single-instance flock, event taps on their own thread + watchdog, run loop |
 | `src/Config.swift` | Constants (paths, timings, Carbon `kVK_*` keycodes) + global state |
-| `src/HTML.swift` | macOS dark-theme colours → CSS, font stacks, `htmlDoc` (CSP + nonce) / `htmlEscape` helpers, grid cells, icon-size and SVG pages |
+| `src/HTML.swift` | macOS system colours, light and dark → CSS custom properties (`prefers-color-scheme`), font stacks, `htmlDoc` (CSP + nonce) / `htmlEscape` helpers, grid cells, icon-size and SVG pages |
 | `src/Logging.swift` | Rotating file log |
 | `src/Selection.swift` | Finder selection via Accessibility (AppleScript fallback), followed by AX notifications only while the panel is open, frontmost-app tracking |
 | `src/Classification.swift` | `hostKind`/`codeLanguage`/`isCodeFile` + panel sizing + format helpers |
@@ -119,7 +119,7 @@ The daemon is split into modules in `src/` (a single Swift target, compiled by g
 | `src/FloatingPreview.swift` | Non-activating panel, dispatcher by file type |
 | `src/EventTap.swift` | Key + zoom tap callbacks + show/refresh/close |
 | `qldev.sh` | `build` / `install` / `uninstall` (generates the LaunchAgent, installs assets) |
-| `assets/` | highlight.js + marked (self-rendering, copied into the app's `Resources`); the syntax palette is inlined in `HTML.swift` |
+| `assets/` | highlight.js + marked (self-rendering, copied into the app's `Resources`); the syntax palettes (GitHub light and dark) are inlined in `HTML.swift` |
 | `icon/` | the app icon: `qldev.svg` (source) and `qldev.icns` |
 | `Package.swift` | Manifest for IDE/SourceKit only (module context); the real build is `qldev.sh` |
 

@@ -78,7 +78,7 @@ NSApplication.shared.setActivationPolicy(.accessory)
 // CRITICAL: create the panel/QLPreviewView on the main thread BEFORE the poller — otherwise
 // the first access to FloatingPreview.shared arrives from the poller queue and
 // AppKit crashes (NSPanel/NSView are main-only). Also warms up the QL stack and WKWebView.
-_ = kTheme   // resolve system colors on main BEFORE off-main renders (NSAppearance is main-only)
+_ = kPageCSS   // resolve system colors on main BEFORE off-main renders (NSAppearance is main-only)
 _ = FloatingPreview.shared
 FloatingPreview.shared.warmUp()
 

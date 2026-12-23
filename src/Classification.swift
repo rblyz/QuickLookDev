@@ -391,7 +391,7 @@ private func kindByName(_ path: String) -> HostKind {
     // Archive (zip/tar/gz/7z/jar…) → file tree. dmg also conforms to .archive, but it's
     // an install image, not an archive — exclude by .diskImage. rar — dynamic, won't reach here.
     if t.conforms(to: .archive) && !t.conforms(to: .diskImage) { return .archive }
-    // Web page — as-is in OUR WKWebView (copyable); rtf → rtf engine (dark).
+    // Web page — as-is in OUR WKWebView (copyable); rtf → the Word/RTF engine (pages).
     if t.conforms(to: .html) { return .webpage }
     if t.conforms(to: .rtf)  { return .richtext }
     // Any text (code/json/xml/yaml/csv/log/strings/plain) → selectable host.

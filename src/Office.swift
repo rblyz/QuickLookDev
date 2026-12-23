@@ -571,7 +571,7 @@ private func sheetTable(_ sh: SheetGrid) -> String {
 /// shown (display:none for the rest → the browser doesn't lay them out until clicked = fast open).
 func gridSheetsHTML(_ sheets: [SheetGrid]) -> String {
     let live = sheets.filter { !$0.rows.isEmpty }
-    guard !live.isEmpty else { return htmlDoc(kDarkCSS + gridCSS(), body: "") }
+    guard !live.isEmpty else { return htmlDoc(kPageCSS + gridCSS(), body: "") }
     let multi = live.count > 1
     var panes = "<div class=\"panes\">"
     for (si, sh) in live.enumerated() {
@@ -579,7 +579,7 @@ func gridSheetsHTML(_ sheets: [SheetGrid]) -> String {
     }
     panes += "</div>"
     var body = panes
-    guard multi else { return htmlDoc(kDarkCSS + gridCSS(), body: body) }
+    guard multi else { return htmlDoc(kPageCSS + gridCSS(), body: body) }
     body += "<div class=\"tabs\">"
     for (si, sh) in live.enumerated() {
         let nm = sh.name.isEmpty ? "Sheet \(si + 1)" : sh.name
@@ -594,7 +594,7 @@ func gridSheetsHTML(_ sheets: [SheetGrid]) -> String {
     panes.forEach(function(p,j){p.classList.toggle('on',j===i);});
     t.classList.add('on');document.querySelector('.panes').scrollTop=0;};});})();
     """
-    return htmlDoc(kDarkCSS + gridCSS(), body: body, scripts: [tabs])
+    return htmlDoc(kPageCSS + gridCSS(), body: body, scripts: [tabs])
 }
 
 // ── Word/RTF → PDF: NSAttributedString reads doc/docx/rtf, the Cocoa text system paginates into
@@ -1137,18 +1137,21 @@ func pptxToHTML(_ path: String, cancelled: () -> Bool = { false }) -> String? {
     }});},{rootMargin:'-45% 0px -45% 0px'});SW.forEach(function(w){io.observe(w);});})();
     """
 
-    let css = """
-    html,body{margin:0;background:#0c0c0c;font-family:\(kSansFont)}
+    // The palette without kPageCSS's selectable body: the rail's cloned slides would copy their text twice.
+    // The slides sit on the raised fill, the rail on the window background; shadows stay black in both
+    // appearances, as the system draws them. The slides' own colors (background, text, table borders) are the deck's.
+    let css = kPaletteCSS + """
+    html,body{margin:0;background:var(--elevated);font-family:\(kSansFont)}
     .rail{position:fixed;left:0;top:0;bottom:0;width:180px;overflow-y:auto;box-sizing:border-box;
-      background:#161616;border-right:1px solid rgba(255,255,255,.08);padding:14px 0;
+      background:var(--bg);border-right:1px solid var(--border);padding:14px 0;
       display:flex;flex-direction:column;align-items:center;gap:6px}
     .thumb{position:relative;cursor:pointer;padding:4px 22px 4px 6px;border-radius:4px}
-    .thumb.active{background:rgba(255,255,255,.08)}
+    .thumb.active{background:var(--fill2)}
     .thumb .clip{overflow:hidden;border-radius:2px;box-shadow:0 1px 5px rgba(0,0,0,.6);
-      outline:1px solid rgba(255,255,255,.12)}
-    .thumb.active .clip{outline:2px solid \(kTheme.link)}
+      outline:1px solid var(--border)}
+    .thumb.active .clip{outline:2px solid var(--link)}
     .tnum{position:absolute;right:6px;top:50%;transform:translateY(-50%);
-      color:\(kTheme.fg2);font:600 11px/1 \(kSansFont)}
+      color:var(--fg2);font:600 11px/1 \(kSansFont)}
     .deck{margin-left:180px;display:flex;flex-direction:column;align-items:center;gap:20px;padding:24px 22px}
     .sw{position:relative;flex:none}
     .slide{position:relative;overflow:hidden;border-radius:4px;box-shadow:0 3px 18px rgba(0,0,0,.55);
@@ -1158,7 +1161,7 @@ func pptxToHTML(_ path: String, cancelled: () -> Bool = { false }) -> String? {
     .pt td{border:1px solid rgba(128,128,128,.35);padding:1px 6px;vertical-align:middle}
     .pt.pc td.h{font-weight:600}
     .ct{font-weight:600;margin-bottom:3px}
-    ::selection{background:\(kTheme.sel)}
+    ::selection{background:var(--sel)}
     """
     return htmlDoc(css, body: body, scripts: [rail])
 }
@@ -1183,25 +1186,25 @@ func officeToHTML(_ path: String, cancelled: () -> Bool = { false }) -> String? 
     }
 }
 
-// Dark markdown theme in the system palette (kTheme) — consistent style with the other hosts. Page colors and
-// ::selection come from kDarkCSS, which the page shell puts first.
+// Markdown in the system palette — consistent style with the other hosts. Page colors and
+// ::selection come from kPageCSS, which the page shell puts first.
 var kMarkdownCSS: String { """
 .md{max-width:820px;margin:0 auto;padding:28px 36px;font:15px/1.7 \(kSansFont);
   -webkit-user-select:text;user-select:text}
 .md h1,.md h2,.md h3,.md h4{font-weight:600;line-height:1.3;margin:1.4em 0 .5em}
-.md h1{font-size:1.9em;border-bottom:1px solid \(kTheme.border);padding-bottom:.3em}
-.md h2{font-size:1.45em;border-bottom:1px solid \(kTheme.border);padding-bottom:.25em}
+.md h1{font-size:1.9em;border-bottom:1px solid var(--border);padding-bottom:.3em}
+.md h2{font-size:1.45em;border-bottom:1px solid var(--border);padding-bottom:.25em}
 .md h3{font-size:1.2em}
-.md a{color:\(kTheme.link);text-decoration:none}
-.md code{background:\(kTheme.elevated);padding:.15em .4em;border-radius:5px;font:.88em \(kMonoFont)}
-.md pre{background:\(kTheme.elevated);padding:14px 16px;border-radius:9px;overflow-x:auto;border:1px solid \(kTheme.border)}
+.md a{color:var(--link);text-decoration:none}
+.md code{background:var(--elevated);padding:.15em .4em;border-radius:5px;font:.88em \(kMonoFont)}
+.md pre{background:var(--elevated);padding:14px 16px;border-radius:9px;overflow-x:auto;border:1px solid var(--border)}
 .md pre code{background:none;padding:0;font-size:.86em;line-height:1.55}
 .md table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
-.md th,.md td{border:1px solid \(kTheme.border);padding:7px 13px;text-align:left}
-.md th{background:\(kTheme.elevated);font-weight:600}
-.md tr:nth-child(even){background:rgba(255,255,255,.03)}
-.md blockquote{border-left:3px solid \(kTheme.link);margin:1em 0;padding:.2em 0 .2em 16px;color:\(kTheme.fg2)}
-.md hr{border:none;border-top:1px solid \(kTheme.border);margin:1.6em 0}
+.md th,.md td{border:1px solid var(--border);padding:7px 13px;text-align:left}
+.md th{background:var(--elevated);font-weight:600}
+.md tr:nth-child(even){background:var(--fill4)}
+.md blockquote{border-left:3px solid var(--link);margin:1em 0;padding:.2em 0 .2em 16px;color:var(--fg2)}
+.md hr{border:none;border-top:1px solid var(--border);margin:1.6em 0}
 .md ul,.md ol{padding-left:1.5em}.md li{margin:.25em 0}
 .md img{max-width:100%}
 """ }
@@ -1271,17 +1274,18 @@ func ipynbBodyHTML(_ path: String) -> String? {
     return body
 }
 // Notebook chrome, scoped under .nb so it can share the page shell with the markdown/code views.
+// stderr / a traceback: a red wash, its text half red, half label — pink on dark, deep red on light.
 var kNotebookCSS: String { """
 .nb{max-width:900px;margin:0 auto;padding:22px 26px;font:14px/1.5 \(kSansFont)}
 .nb .md{max-width:none;margin:0;padding:0}
 .mdcell{margin:6px 0 16px}.cell{margin:0 0 18px}
-.cin{color:\(kTheme.fg2);font:600 11px/1 \(kMonoFont);margin-bottom:4px}
-.nb .code{background:\(kTheme.elevated);border:1px solid \(kTheme.border);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:0}
+.cin{color:var(--fg2);font:600 11px/1 \(kMonoFont);margin-bottom:4px}
+.nb .code{background:var(--elevated);border:1px solid var(--border);border-radius:8px;padding:12px 14px;overflow-x:auto;margin:0}
 .nb .code code{background:none;padding:0;font:13px/1.5 \(kMonoFont)}
-.out{margin:6px 0 0;padding:8px 12px;background:rgba(255,255,255,.03);border-radius:6px;font:12.5px/1.45 \(kMonoFont);white-space:pre-wrap;overflow-x:auto}
-.out.err{background:rgba(255,80,80,.10);color:#ff9b9b}
+.out{margin:6px 0 0;padding:8px 12px;background:var(--fill4);border-radius:6px;font:12.5px/1.45 \(kMonoFont);white-space:pre-wrap;overflow-x:auto}
+.out.err{background:color-mix(in srgb,var(--red) 10%,transparent);color:color-mix(in srgb,var(--red),var(--fg))}
 .out.img{background:none;padding:0;max-width:100%;display:block}
 .htmlout{white-space:normal}.htmlout table{border-collapse:collapse}
-.htmlout td,.htmlout th{border:1px solid \(kTheme.border);padding:3px 8px}
+.htmlout td,.htmlout th{border:1px solid var(--border);padding:3px 8px}
 """ }
 

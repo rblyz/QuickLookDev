@@ -72,7 +72,7 @@ import WebKit
         panel.worksWhenModal = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.appearance = NSAppearance(named: .darkAqua)   // dark theme only (PDF/titlebar/colors — system dark)
+        // No appearance of its own: the panel and every host follow the system's light/dark, switching live.
         panel.contentView = container
         panel.center()
 
