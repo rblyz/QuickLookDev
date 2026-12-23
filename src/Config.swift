@@ -30,8 +30,15 @@ let kEmptyGrace: Double = 0.2
 let kRotateGestureDegrees = 25.0
 // Sensitivity of Cmd+scroll zoom.
 let kScrollZoomFactor: CGFloat = 0.06
-// Text preview cap: load the file's first window, not the whole 100 MB (else quickRAMdeath).
+// Text preview cap: load the file's first window, not the whole 100 MB (else quickRAMdeath). The code page reads a
+// bigger text in parts instead (TextParts); markdown and CSV stop here.
 let kMaxPreviewBytes = 1_048_576   // 1 MB
+// The code page's rows go to the page in parts of this many — one highlight pass each; the page holds only the parts
+// near the viewport. A line past kMaxRowBytes goes on in rows of its own, so a part stays under ~2 MB.
+let kPartRows = 512
+let kMaxRowBytes = 4096
+// Cmd+A, Cmd+C on a text read in parts copies at most this much of it, cut at a line break.
+let kMaxCopyBytes = 64 << 20
 // How much to read for the "is .txt essentially a table?" sniff (the first lines are enough).
 let kSniffBytes = 65_536
 // pptx: render the first N slides.

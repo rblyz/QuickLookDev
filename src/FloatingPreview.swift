@@ -434,9 +434,9 @@ import WebKit
         case .text:   // code/text/json — read OFF-main, highlighted inside the page shell
             mount(textWebHost); textWebHost.wait()
             let lineNums = isCodeFile(sourcePath)
-            loadAsync(sourcePath, { codeSource(sourcePath) }, { src in
-                self.textWebHost.showCode(src.text, language: src.language, lineNumbers: lineNums)
-                self.setTitle("\(src.lines)")   // the rows on screen, counted off the text shown
+            loadAsync(sourcePath, { codeSource(sourcePath, cancelled: cancelled) }, { src in
+                self.textWebHost.showCode(src.text, parts: src.parts, language: src.language, lineNumbers: lineNums)
+                self.setTitle("\(src.lines)")   // the file's lines, counted off the text or its parts
             })
         case .richtext:   // doc/docx/rtf → NSAttributedString → paginated to PDF → PDFHost (pages+thumbnails)
             mount(pdfHost)
@@ -527,7 +527,7 @@ import WebKit
             guard let self, !superseded(gen) else { return }
             let previewable = rep != nil && err == nil
             // Same cap as the text preview: a multi-GB file must not be read whole into RAM.
-            let text = previewable ? fileData(path, max: kMaxPreviewBytes).flatMap { decodeText($0, cut: false) }.flatMap { $0.isEmpty ? nil : $0 } : nil
+            let text = previewable ? fileData(path, max: kMaxPreviewBytes).flatMap { decodeText($0, cut: false)?.text }.flatMap { $0.isEmpty ? nil : $0 } : nil
             DispatchQueue.main.async {
                 guard !superseded(gen), self.activeHost === self.infoCardHost else { return }
                 guard previewable else { return self.fitPanel(.generic) }
@@ -679,10 +679,7 @@ import WebKit
     /// Selection is done with the mouse; here we only put it on the pasteboard.
     func copyActive() {
         if activeHost === textWebHost {
-            // Isolated world: a foreign page's own JS can't patch getSelection to feed us something else.
-            textWebHost.web.evaluateJavaScript("window.getSelection().toString()", in: nil, in: .defaultClient) { result in
-                if case .success(let v) = result, let s = v as? String, !s.isEmpty { copyToPasteboard(s) }
-            }
+            textWebHost.copySelection { copyToPasteboard($0) }
         } else if activeHost === pdfHost, let sel = pdfHost.pdf.currentSelection?.string, !sel.isEmpty {
             copyToPasteboard(sel)
         } else if activeHost === imageHost, case let sel = imageHost.selectedText, !sel.isEmpty {
@@ -696,11 +693,7 @@ import WebKit
     /// native select-all via first-responder is impossible).
     func selectAllActive() {
         if activeHost === textWebHost {
-            textWebHost.web.evaluateJavaScript("""
-              (function(){var el=document.getElementById('lines')||document.body;
-              var r=document.createRange();r.selectNodeContents(el);
-              var s=window.getSelection();s.removeAllRanges();s.addRange(r);})();
-            """, in: nil, in: .defaultClient)
+            textWebHost.selectAll()
         } else if activeHost === pdfHost {
             pdfHost.pdf.selectAll(nil)
             ocrRest()

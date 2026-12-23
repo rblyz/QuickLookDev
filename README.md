@@ -1,21 +1,21 @@
 # QuickLookDev
 
-**Quick Look for code on Mac** — view `.ts` TypeScript files, Markdown, JSON, YAML, Jupyter notebooks and dotfiles with the spacebar in Finder. One app replaces the spacebar preview: no Quick Look plugins to collect.
+**Quick Look for code on Mac** — view `.ts` TypeScript files, Markdown, JSON, YAML, Jupyter notebooks and dotfiles with the spacebar in Finder. One app replaces the spacebar preview.
 
-> macOS maps `.ts` to MPEG video, so Quick Look shows an icon instead of your TypeScript, and the mapping can't be overridden. Markdown shows as raw `#` and `**`; notebooks, dotfiles and archives get an icon. QuickLookDev takes over the spacebar in Finder, renders these itself and hands the rest to Quick Look inside its own panel.
+> macOS maps `.ts` to MPEG video, and the mapping can't be overridden. QuickLookDev takes over the spacebar in Finder, renders code, Markdown, notebooks, dotfiles and archives itself, and hands the rest to Quick Look inside its own panel.
 
 ![TypeScript in Quick Look and in QuickLookDev](docs/screenshots/typescript.png)
 
 ## Features
 
-- **TypeScript `.ts` / `.mts`** — the source with highlighting and line numbers, not a bare icon
-- **Markdown out of the box** — headings, tables, highlighted code; no separate Markdown extension to install
-- **Notebooks, dotfiles, `.bak` copies, archives** — the content, where Quick Look shows a bare icon
-- **Text recognition beyond images** — Apple's Live Text covers images; QuickLookDev also gives scanned PDF pages a text layer, even pages scanned upside down or sideways
-- **Long screenshots stay readable** — a full-page capture fits the panel's width and scrolls, instead of shrinking into a strip too small to read; zoom shows the real pixels, not a reduced copy
-- **Russian and other legacy encodings** — a Windows-1251 or KOI8-R file reads as Russian, not as mojibake; Greek, Hebrew, Arabic, Thai, Chinese, Japanese and Korean code pages too
+- **TypeScript `.ts` / `.mts`** — the source with highlighting and line numbers
+- **Markdown** — headings, tables and highlighted code, rendered
+- **Notebooks, dotfiles, `.bak` copies, archives** — notebook cells with their outputs, config text, a copy read as the file it copies, an archive's file tree
+- **Text in scanned PDFs** — scanned pages get a text layer to select and copy, also pages scanned upside down or sideways
+- **Long screenshots** — a full-page capture fits the panel's width and scrolls; zoom shows the real pixels
+- **Legacy encodings** — Windows-1251 and KOI8-R files read as Russian; Greek, Hebrew, Arabic, Thai, Chinese, Japanese and Korean code pages too
 - **Finder keeps focus** — arrow keys keep walking the list and the preview follows; text is selectable and copyable in every preview that shows text
-- **The details in the title** — line count, image pixels, pages, slides, icon sizes, duration; and where a download came from
+- **Details in the title** — line count, image pixels, pages, slides, icon sizes, duration; and where a download came from
 
 ## Install
 
@@ -34,15 +34,15 @@ To remove it: `./qldev.sh uninstall` first, then delete QuickLookDev from the Ac
 
 Same file, spacebar in Finder. Stock Quick Look on macOS 26.7 with no third-party Quick Look extensions on the left, QuickLookDev on the right.
 
-### Markdown, rendered — no plugin needed
+### Markdown, rendered
 
-Headings, tables and highlighted code blocks instead of raw `#`, `|` and `**`, out of the box: no separate Quick Look extension to find and install.
+Headings, tables and highlighted code blocks, rendered by the app itself.
 
 ![README.md in Quick Look and in QuickLookDev](docs/screenshots/markdown.png)
 
 ### Jupyter notebooks
 
-Cells with rendered markdown, highlighted code and their outputs: stdout, HTML tables, charts, errors. Quick Look shows an icon.
+Cells with rendered markdown, highlighted code and their outputs: stdout, HTML tables, charts, errors.
 
 ![A notebook in Quick Look and in QuickLookDev](docs/screenshots/notebook.png)
 
@@ -66,9 +66,9 @@ The tree without extracting: each folder folds to one line with its file count a
 
 ### Long screenshots, readable
 
-A full-page screenshot — here 2880×11452 — fits the panel's width, sharp, and scrolls with two fingers. Quick Look shrinks the whole page into a narrow strip where no text can be read.
+A full-page screenshot — here 2880×11452 — fits the panel's width, sharp, and scrolls with two fingers.
 
-Zoom shows the real pixels: images up to 200 MP are decoded in full ([limits](docs/limitations.md)). Quick Look keeps a 24 MB copy of a 115 MP page that needs 460 MB at full size. Closing the panel gives the memory back within seconds.
+Zoom shows the real pixels: images up to 200 MP are decoded in full ([limits](docs/limitations.md)). Closing the panel gives the memory back within seconds.
 
 ![A full-page screenshot in Quick Look and in QuickLookDev](docs/screenshots/long-screenshot.png)
 
@@ -78,7 +78,7 @@ Zoom shows the real pixels: images up to 200 MP are decoded in full ([limits](do
 
 ![An .icns in Quick Look and in QuickLookDev](docs/screenshots/icons.png)
 
-### Russian text, not mojibake
+### Russian text in old encodings
 
 An old `readme.txt` in Windows-1251, KOI8-R or DOS 866 reads as Russian; Greek, Hebrew, Arabic, Thai, CJK and more are detected per file ([details](docs/limitations.md)).
 
@@ -86,7 +86,7 @@ An old `readme.txt` in Windows-1251, KOI8-R or DOS 866 reads as Russian; Greek, 
 
 ### Text in scanned PDFs
 
-Quick Look's Live Text reads images only. QuickLookDev also recognises the text on scanned PDF pages — the pages on screen, about a second a page — so it can be selected and copied line by line. A page scanned upside down or sideways is read too, and the lit Rotate button sets it upright in one click.
+QuickLookDev recognises the text on scanned PDF pages — the pages on screen, about a second a page — so it can be selected and copied line by line. A page scanned upside down or sideways is read too, and the lit Rotate button sets it upright in one click.
 
 ## What it previews
 
@@ -146,7 +146,7 @@ What a local HTML page can still do, and the rest of the security model: [docs/h
 - **Word pages are re-paginated** — `.doc`/`.docx` store no page breaks, so page boundaries are the Cocoa text system's, not Word's
 - **No `Cmd+F`** — the panel is never key, so Finder keeps keyboard focus, and a search field can't take typed input
 - **`.pptx` charts show their data**, not the chart; SmartArt isn't drawn; capped at 50 slides
-- **Text previews read the first 1 MB** of a file
+- **Markdown and CSV previews read the first 1 MB** of a file; text and code of any size scroll in full
 - **Not sandboxed, not notarized**, not on the App Store — a local developer tool that needs Accessibility
 
 Every limit in detail: [docs/limitations.md](docs/limitations.md).

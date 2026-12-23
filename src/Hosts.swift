@@ -870,7 +870,7 @@ private func shellHTML() -> String {
       var(--border) var(--gut),transparent 0),linear-gradient(to right,var(--elevated) var(--gut),transparent 0)}
     .gut{flex:none;text-align:right;min-width:var(--gw);padding:var(--pad);padding-left:14px;padding-right:17px;
       color:var(--fg2);-webkit-user-select:none;user-select:none}
-    .gut div{height:var(--lh)}
+    .gut .g{white-space:pre}
     .src{flex:1 1 0;min-width:0;overflow-x:auto;padding:var(--pad)}
     .ln{white-space:pre;height:var(--lh);width:max-content;min-width:100%;box-sizing:border-box;padding:0 18px}
     body.ww .gut{display:none}
@@ -884,22 +884,80 @@ private func shellHTML() -> String {
     // Page refs are taken once: markup inside a file (id=/name= clobbering) can't redirect later renders.
     let shell = """
     var B=document.body,R=document.getElementById('root');
+    // The code view on screen: its rows in parts of KP, only the parts near the viewport on the page (two screens either
+    // side) — the rest are spacers of their height, so a 300 MB log costs the page what a short file does. WebKit lays a
+    // page out to ~33M px: past that the page spans V.n parts from V.base, and moves along the file at its ends.
+    var V=null,KP=\(kPartRows);
+    function hl1(t,lang){return hljs.getLanguage(lang)?hljs.highlight(t,{language:lang,ignoreIllegals:true}).value:esc(t);}
+    function rowsIn(k){return Math.min(KP,V.rows-(V.base+k)*KP);}
+    function sums(){var S=V.S=new Float64Array(V.n+1);for(var k=0;k<V.n;k++)S[k+1]=S[k]+V.H[k];}
+    function partAt(y){var a=0,b=V.n-1;while(a<b){var m=(a+b)>>1;if(V.S[m+1]<=y)a=m+1;else b=m;}return a;}
+    function topY(){return V.tp.getBoundingClientRect().top+scrollY;}
+    function selAll(el){var r=document.createRange();r.selectNodeContents(el);var s=getSelection();s.removeAllRanges();s.addRange(r);}
+    function pads(){var on=Object.keys(V.on).map(Number),a=Math.min.apply(null,on),b=Math.max.apply(null,on),
+      t=V.S[a]+'px',d=(V.S[V.n]-V.S[b+1])+'px';V.tp.style.height=t;V.bp.style.height=d;if(V.gut){V.gtp.style.height=t;V.gbp.style.height=d;}}
+    // A part's rows: from the text in hand, or asked of the app (TextParts) and highlighted here, part by part.
+    function rows(k,done){var v=V,a=(v.base+k)*KP;
+      if(v.L){var N=[];for(var i=0;i<rowsIn(k);i++)N.push(a+i+1);return done(v.L.slice(a,a+N.length),N);}
+      webkit.messageHandlers.part.postMessage({g:v.g,k:v.base+k}).then(function(r){if(r)done(splitLines(hl1(r.t,v.lang)),r.n);});}
+    function add(k){var v=V,s=document.createElement('div'),g=v.gut&&document.createElement('div'),nx=null;
+      for(var j=k+1;j<v.n&&!nx;j++)nx=v.on[j];
+      s.style.height=v.H[k]+'px';s.dataset.k=k;v.src.insertBefore(s,nx?nx.s:v.bp);
+      if(g){g.className='g';g.style.height=v.H[k]+'px';v.gut.insertBefore(g,nx?nx.g:v.gbp);}
+      v.on[k]={s:s,g:g};
+      rows(k,function(L,N){if(V!==v||!s.isConnected)return;var o='',n=[];k=+s.dataset.k;   // the page may have moved on since
+        for(var i=0;i<L.length;i++){o+='<div class="ln"'+(v.nums&&N[i]?' data-n="'+N[i]+'"':'')+'>'+(L[i]||' ')+'</div>';n.push(N[i]||' ');}
+        s.innerHTML=o;s.style.height='';if(g){g.textContent=n.join('\\n');g.style.height='';}
+        // Wrap: a part's height is known once laid out — one above the viewport moves the reading position back.
+        var h=s.offsetHeight,d=h-v.H[k];if(d){var above=v.S[k+1]<=scrollY-topY();v.H[k]=h;sums();pads();if(above)scrollBy(0,d);}
+        if(v.all)selAll(v.src);});}
+    // The page moves d parts along the file: the parts still on it keep their place on screen.
+    function shift(d){var v=V,old=v.S,on={},H=new Float64Array(v.n);v.base+=d;
+      for(var j=0;j<v.n;j++)H[j]=j+d>=0&&j+d<v.n?v.H[j+d]:rowsIn(j)*v.lh;
+      for(var k in v.on){var nk=k-d,p=v.on[k];if(nk>=0&&nk<v.n){on[nk]=p;p.s.dataset.k=nk;}else{p.s.remove();if(p.g)p.g.remove();}}
+      if(v.keep!=null)v.keep-=d;v.on=on;v.H=H;sums();pads();scrollBy(0,d>0?-old[d]:v.S[-d]);place();}
+    function place(){if(!V)return;V.raf=0;var y=scrollY-topY(),m=2*innerHeight,a=partAt(Math.max(0,y-m)),b=partAt(y+innerHeight+m);
+      if(b>=V.n-1&&V.base+V.n<V.total)return shift(Math.min(V.total-V.base-V.n,V.n>>1));
+      if(a<=0&&V.base>0)return shift(-Math.min(V.base,V.n>>1));
+      // A drag selection keeps the part it started in: a row taken off the page would end it.
+      if(V.keep!=null&&!getSelection().isCollapsed){a=Math.min(a,V.keep);b=Math.max(b,V.keep);}
+      for(var k in V.on)if(k<a||k>b){V.on[k].s.remove();if(V.on[k].g)V.on[k].g.remove();delete V.on[k];}
+      for(k=a;k<=b;k++)if(!V.on[k])add(k);
+      pads();}
+    addEventListener('scroll',function(){if(V&&!V.raf)V.raf=requestAnimationFrame(place);},{passive:true});
+    addEventListener('resize',function(){if(V)place();});
+    addEventListener('mousedown',function(e){if(!V)return;V.all=false;var p=e.target.closest&&e.target.closest('[data-k]');V.keep=p?+p.dataset.k:null;});
     function esc(s){return s.replace(/[&<>]/g,function(c){return c=='&'?'&amp;':c=='<'?'&lt;':'&gt;';});}
     function splitLines(h){var L=[],cur='',st=[],re=/(<span[^>]*>)|(<\\/span>)|([^<]+)/g,m;
     function nl(){for(var i=st.length-1;i>=0;i--)cur+='</span>';L.push(cur);cur='';for(var j=0;j<st.length;j++)cur+=st[j];}
     while((m=re.exec(h))){if(m[1]){st.push(m[1]);cur+=m[1];}else if(m[2]){st.pop();cur+='</span>';}
     else{var p=m[3].split('\\n');for(var k=0;k<p.length;k++){cur+=p[k];if(k<p.length-1)nl();}}}
     for(var i=st.length-1;i>=0;i--)cur+='</span>';L.push(cur);return L;}
-    function show(cls,html){B.className=cls;R.innerHTML=html;window.scrollTo(0,0);}
+    function show(cls,html){V=null;B.className=cls;R.innerHTML=html;window.scrollTo(0,0);}
     function hl(sel){R.querySelectorAll(sel).forEach(function(b){hljs.highlightElement(b);});}
     var T={
     wait:function(){show('','<div class="sp"></div>');},
     clear:function(){show('','');},
-    code:function(text,lang,nums,wrap){if(text.slice(-1)=='\\n')text=text.slice(0,-1);
-    var L=splitLines(hljs.getLanguage(lang)?hljs.highlight(text,{language:lang,ignoreIllegals:true}).value:esc(text)),o='',g=[];
-    for(var i=0;i<L.length;i++){o+='<div class="ln"'+(nums?' data-n="'+(i+1)+'"':'')+'>'+(L[i]||' ')+'</div>';g.push('<div>'+(i+1)+'</div>');}
-    show('code'+(wrap?' ww':''),'<div class="cv'+(nums?' num':'')+'" style="--nw:'+String(L.length).length+'">'
-    +(nums?'<div class="gut">'+g.join('')+'</div>':'')+'<div class="src" id="lines">'+o+'</div></div>');},
+    // parts: a text read in parts (TextParts: g, rows, lines, widest) — else `text` is the whole of it, highlighted at once.
+    code:function(text,lang,nums,wrap,parts){var v={lang:lang,nums:nums,on:{}},w=0;
+    if(parts){v.g=parts.g;v.rows=parts.rows;v.lines=parts.lines;w=parts.widest;}
+    else{if(text.slice(-1)=='\\n')text=text.slice(0,-1);v.text=text;v.L=splitLines(hl1(text,lang));v.rows=v.lines=v.L.length;
+      text.split('\\n').forEach(function(l){w=Math.max(w,l.length+7*(l.split('\\t').length-1));});}
+    show('code'+(wrap?' ww':''),'<div class="cv'+(nums?' num':'')+'" style="--nw:'+String(v.lines).length+'">'
+    +(nums?'<div class="gut"><div></div><div></div></div>':'')+'<div class="src" id="lines"><div style="width:calc('+w+'ch + 36px)"></div><div></div></div></div>');
+    v.src=document.getElementById('lines');v.tp=v.src.firstChild;v.bp=v.src.lastChild;v.gut=R.querySelector('.gut');
+    if(v.gut){v.gtp=v.gut.firstChild;v.gbp=v.gut.lastChild;}
+    v.lh=parseFloat(getComputedStyle(v.src).lineHeight);v.base=0;v.total=Math.ceil(v.rows/KP);
+    v.n=Math.min(v.total,Math.floor(3e7/v.lh/KP));v.H=new Float64Array(v.n);V=v;
+    for(var k=0;k<v.n;k++)v.H[k]=rowsIn(k)*v.lh;sums();place();},
+    // Cmd+A / Cmd+C: the whole text, the parts off the page too — true: the app reads it from the file (TextParts).
+    all:function(){if(V){V.all=true;selAll(V.src);}else selAll(document.getElementById('lines')||B);},
+    copy:function(){return V&&V.all?(V.L?V.text:true):getSelection().toString();},
+    // Wrap toggled: heights change, the parts on the page measure again, the reading position stays.
+    fit:function(){if(!V)return;var y=scrollY-topY(),k=partAt(Math.max(0,y)),f=(y-V.S[k])/V.H[k];
+    for(var j=0;j<V.n;j++)V.H[j]=rowsIn(j)*V.lh;
+    for(j in V.on)V.H[j]=V.on[j].s.offsetHeight;
+    sums();pads();if(y>0)scrollTo(0,topY()+V.S[k]+f*V.H[k]);place();},
     md:function(text){show('','<div class="md">'+marked.parse(text,{breaks:true})+'</div>');hl('pre code');},
     nb:function(html){show('',html);R.querySelectorAll('.mdcell').forEach(function(c){var t=c.querySelector('.mdsrc');
     var d=document.createElement('div');d.className='md';d.innerHTML=marked.parse(t.value,{breaks:true});c.appendChild(d);t.remove();});
@@ -910,15 +968,96 @@ private func shellHTML() -> String {
                    body: "<div id=\"root\"></div>", scripts: [kHLJS, kMarked, shell])
 }
 
-/// A code/text FILE → its text + hljs language for showCode + its line count for the title. Minified JSON pretty-printed.
-func codeSource(_ path: String) -> (text: String, language: String, lines: Int) {
+/// A code/text FILE → its text (or, past kMaxPreviewBytes, its parts) + hljs language for showCode + its line count for
+/// the title. Minified JSON pretty-printed.
+func codeSource(_ path: String, cancelled: () -> Bool = { false }) -> (text: String, parts: TextParts?, language: String, lines: Int) {
     // No extension: the name says the language (Dockerfile, Makefile, .env) — for highlighting only, its content routed it.
     let name = (path as NSString).lastPathComponent.lowercased()
     let byName = fileExt(path).isEmpty ? kCodeLangByExt[name.hasPrefix(".") ? String(name.dropFirst()) : name] : nil
     let lang = codeLanguage(for: path) ?? byName ?? "plaintext"
+    if fileByteSize(path) > kMaxPreviewBytes, let parts = TextParts(path, cancelled: cancelled) { return ("", parts, lang, parts.lines) }
     var raw = readTextPrefix(path, maxBytes: kMaxPreviewBytes) ?? "(unable to read file as text)"
     if lang == "json", let pretty = prettyJSON(raw) { raw = pretty }   // jsonc/json5/ndjson won't parse → as-is
-    return (raw, lang, lineCount(raw))
+    return (raw, nil, lang, lineCount(raw))
+}
+
+/// A text past kMaxPreviewBytes, indexed once: where each part of kPartRows rows starts. The page asks for a part as it
+/// scrolls near it (TextWebHost) and holds only those; here only the index lives, the file itself mapped, not read.
+final class TextParts: @unchecked Sendable {
+    private let data: Data
+    private let encoding: String.Encoding
+    private var parts: [(start: Int, line: Int, mid: Bool)] = []   // mid: the part starts inside a line past kMaxRowBytes
+    private(set) var rows = 0, lines = 0, widest = 0               // widest: the longest row's bytes, for the scroll width
+
+    /// nil: superseded, or not a text whose line break is the byte 0x0A — UTF-16 is read as its first kMaxPreviewBytes.
+    init?(_ path: String, cancelled: () -> Bool) {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped),
+              let enc = decodeText(data.prefix(kMaxPreviewBytes), cut: true)?.encoding,
+              ![.utf16, .utf16LittleEndian, .utf16BigEndian].contains(enc) else { return nil }
+        self.data = data; encoding = enc
+        var gone = false
+        data.withUnsafeBytes { p in
+            forEachRow(p, (data.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0)..<p.count, mid: false) { s, e, mid in
+                if rows % kPartRows == 0 { parts.append((s, mid ? lines : lines + 1, mid)) }
+                rows += 1; widest = max(widest, e - s)
+                if !mid { lines += 1 }
+                if rows & 0xFFFF == 0, cancelled() { gone = true; return false }
+                return true
+            }
+        }
+        if gone { return nil }
+    }
+
+    /// Part k: its rows joined by \n, and each row's line number — 0 for a piece going on with the line above.
+    func part(_ k: Int) -> (text: String, numbers: [Int])? {
+        guard parts.indices.contains(k) else { return nil }
+        let p = parts[k], end = k + 1 < parts.count ? parts[k + 1].start : data.count
+        var texts: [String] = [], numbers: [Int] = [], line = p.mid ? p.line : p.line - 1
+        data.withUnsafeBytes { b in
+            forEachRow(b, p.start..<end, mid: p.mid) { s, e, mid in
+                if !mid { line += 1 }
+                numbers.append(mid ? 0 : line)
+                texts.append(text(UnsafeRawBufferPointer(rebasing: b[s..<e])))
+                return numbers.count < kPartRows
+            }
+        }
+        return (texts.joined(separator: "\n"), numbers)
+    }
+
+    /// The whole text for Cmd+C, at most kMaxCopyBytes, cut at a line break.
+    func copyText() -> String {
+        var d = data.prefix(kMaxCopyBytes)
+        if d.count < data.count, let nl = d.lastIndex(of: 0x0A) { d = d[..<nl] }
+        return d.withUnsafeBytes { text($0) }
+    }
+
+    private func text(_ bytes: UnsafeRawBufferPointer) -> String {
+        encoding == .utf8 ? String(decoding: bytes, as: UTF8.self)
+            : String(bytes: bytes, encoding: encoding) ?? String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// The rows of p[range], which starts at a row: each line without its break (nor a \r before it), a line past
+    /// kMaxRowBytes in pieces — cut before a UTF-8 continuation byte. `mid`: the range starts on a piece. `body` false stops.
+    private func forEachRow(_ p: UnsafeRawBufferPointer, _ range: Range<Int>, mid: Bool, _ body: (Int, Int, Bool) -> Bool) {
+        guard let base = p.baseAddress else { return }
+        var s = range.lowerBound, piece = mid
+        while s < range.upperBound {
+            let hit: UnsafeMutableRawPointer? = memchr(base + s, 0x0A, range.upperBound - s)
+            let end = hit.map { base.distance(to: UnsafeRawPointer($0)) } ?? range.upperBound
+            var ps = s
+            repeat {
+                var pe = end
+                if pe - ps > kMaxRowBytes {
+                    pe = ps + kMaxRowBytes
+                    while encoding == .utf8, pe > ps + 1, p[pe] & 0xC0 == 0x80 { pe -= 1 }
+                }
+                if !body(ps, pe == end && pe > ps && p[pe - 1] == 0x0D ? pe - 1 : pe, piece) { return }
+                piece = true; ps = pe
+            } while ps < end
+            piece = false
+            s = end + 1
+        }
+    }
 }
 
 /// Lines as the code view numbers them (T.code drops one trailing newline): empty → 0, a last line without \n counts.
@@ -937,7 +1076,7 @@ private func lineCount(_ text: String) -> Int {
 // file-origin rules keep neighbouring files' bytes from its script) — in a non-persistent data store that
 // is wiped before every page, so nothing a page stores outlives its preview.
 
-final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
+final class TextWebHost: NSView, Zoomable, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     let web: WKWebView
     private var foreign = false          // a local web page is on screen — it loads anything, sends nothing, file:/about: only
     private var sealed = false           // the no-sending rule list is installed; a foreign page waits for it
@@ -945,6 +1084,8 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
     private var shellNav: WKNavigation?
     private var shellReady = false
     private var shellCall: (js: String, args: [String: Any])?   // latest render waiting for the shell to load
+    private var parts: TextParts?   // the big text on the code page, handed to it a part at a time (T.code)
+    private var partsGen = 0        // which T.code a part request is for: one for a text since replaced gets nothing
 
     override init(frame: NSRect) {
         let cfg = WKWebViewConfiguration()
@@ -968,8 +1109,20 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
             if self.foreign, let url = self.pendingPage { self.loadWebpage(url) }
         }
         web.configuration.userContentController.addUserScript(unclip)
+        web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "part")
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The code page asks for part k of its big text. Nothing for a local web page (it may post here too) or a text since replaced.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard !foreign, let parts, let body = message.body as? [String: Any], body["g"] as? Int == partsGen,
+              let k = body["k"] as? Int else { return replyHandler(nil, nil) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let part = parts.part(k)
+            DispatchQueue.main.async { replyHandler(part.map { ["t": $0.text, "n": $0.numbers] as [String: Any] }, nil) }
+        }
+    }
 
     // A saved web app keeps the width it was saved at under html{overflow:hidden}: wider than the panel, it was cut off
     // with no way to scroll. Unclip only an element that both hides and overflows; our own pages are about:, not file:.
@@ -990,7 +1143,39 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
 
     /// Toggle word-wrap live (no reload) — the title-bar checkbox flips the sticky codeWrapOn flag.
     func setCodeWrap(_ on: Bool) {
-        web.evaluateJavaScript("document.body.classList.toggle('ww',\(on));")
+        web.evaluateJavaScript("document.body.classList.toggle('ww',\(on));if(!\(foreign))T.fit();")
+    }
+
+    /// Cmd+A: on our pages T.all — the code page's whole text, its parts off the page too; a local web page's from the
+    /// isolated world.
+    func selectAll() {
+        guard foreign || !shellReady else { return run("T.all()", [:]) }
+        web.evaluateJavaScript("""
+          (function(){var el=document.getElementById('lines')||document.body;
+          var r=document.createRange();r.selectNodeContents(el);
+          var s=window.getSelection();s.removeAllRanges();s.addRange(r);})();
+        """, in: nil, in: .defaultClient)
+    }
+
+    /// Cmd+C: the selection — on the shell from T.copy (after Cmd+A the whole text, a big one read from the file); elsewhere
+    /// from the isolated world, so a foreign page's own JS can't patch getSelection to feed us something else.
+    func copySelection(_ done: @escaping @MainActor @Sendable (String) -> Void) {
+        guard !foreign, shellReady else {
+            web.evaluateJavaScript("window.getSelection().toString()", in: nil, in: .defaultClient) { result in
+                if case .success(let v) = result, let s = v as? String, !s.isEmpty { done(s) }
+            }
+            return
+        }
+        let parts = self.parts
+        web.callAsyncJavaScript("return T.copy()", arguments: [:], in: nil, in: .page) { result in
+            guard case .success(let v) = result else { return }
+            if let s = v as? String { if !s.isEmpty { done(s) }; return }
+            guard (v as? Bool) == true, let parts else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let text = parts.copyText()
+                DispatchQueue.main.async { done(text) }
+            }
+        }
     }
 
     /// Web page (.html/.htm) — render as-is, scripts and remote resources included, a script's ways to send data shut (init). User-select works.
@@ -1026,8 +1211,11 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
 
     /// The same spinner inside the shell — empties the previous file at once, without a navigation.
     func wait() { shell("T.wait()") }
-    func showCode(_ text: String, language: String, lineNumbers: Bool) {
-        shell("T.code(text,lang,nums,wrap)", ["text": text, "lang": language, "nums": lineNumbers, "wrap": codeWrapOn])
+    func showCode(_ text: String, parts: TextParts? = nil, language: String, lineNumbers: Bool) {
+        partsGen += 1
+        let p: Any = parts.map { ["g": partsGen, "rows": $0.rows, "lines": $0.lines, "widest": $0.widest] } ?? NSNull()
+        shell("T.code(text,lang,nums,wrap,parts)", ["text": text, "lang": language, "nums": lineNumbers, "wrap": codeWrapOn, "parts": p])
+        self.parts = parts
     }
     func showMarkdown(_ text: String) { shell("T.md(text)", ["text": text]) }
     func showNotebook(_ html: String) { shell("T.nb(html)", ["html": html]) }
@@ -1041,7 +1229,7 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
 
     /// Run a shell call now, or (re)load the shell and run the LATEST call once it has loaded.
     private func shell(_ js: String, _ args: [String: Any] = [:]) {
-        setForeign(false)
+        setForeign(false); parts = nil
         if shellReady { run(js, args); return }
         shellCall = (js, args)
         if shellNav == nil { shellNav = web.loadHTMLString(shellHTML(), baseURL: nil) }
@@ -1062,7 +1250,7 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate {
     /// A page of its own replaces the shell: forget it (and any render queued for it) before loading.
     private func leaveShell(foreign: Bool) {
         setForeign(foreign)
-        shellReady = false; shellNav = nil; shellCall = nil; pendingPage = nil
+        shellReady = false; shellNav = nil; shellCall = nil; pendingPage = nil; parts = nil
     }
 
     /// Every document switch, shell or not: zoom back to 1, and a browser's canvas under a local web page only (one with

@@ -161,7 +161,7 @@ func looksLikeText(_ path: String) -> Bool {
 func readTextPrefix(_ path: String, maxBytes: Int, sniffOnly: Bool = false) -> String? {
     guard let data = filePrefix(path, maxBytes) else { return nil }
     let cut = data.count >= maxBytes
-    let decoded = sniffOnly && !hasNUL(data) ? nil : decodeText(data, cut: cut)   // NULs: UTF-16, which decodeText reads unscored
+    let decoded = sniffOnly && !hasNUL(data) ? nil : decodeText(data, cut: cut)?.text   // NULs: UTF-16, which decodeText reads unscored
     var s = decoded ?? String(decoding: data, as: UTF8.self)
     if cut, let nl = s.lastIndex(where: { $0.isNewline }) { s = String(s[...nl]) }
     return s
@@ -180,17 +180,17 @@ private let kBOMs: [([UInt8], String.Encoding)] = [([0xEF, 0xBB, 0xBF], .utf8), 
 private let kEncodingSniffBytes = 16_384
 
 /// Text bytes → a string in the file's own encoding: BOM, UTF-16, UTF-8, else the code page reading most like text. nil = binary.
-/// `cut`: the bytes are a capped read, which may end mid-character.
-func decodeText(_ data: Data, cut: Bool) -> String? {
-    if data.isEmpty { return "" }
+/// `cut`: the bytes are a capped read, which may end mid-character. The encoding reads the rest of a big file (TextParts).
+func decodeText(_ data: Data, cut: Bool) -> (text: String, encoding: String.Encoding)? {
+    if data.isEmpty { return ("", .utf8) }
     for (bom, enc) in kBOMs where data.starts(with: bom) {
         let body = data.dropFirst(bom.count)
         // A UTF-8 BOM declares UTF-8: a broken byte in it is U+FFFD, not a reason to doubt it.
-        return enc == .utf8 ? utf8Text(body, cut: cut) ?? String(decoding: body, as: UTF8.self) : wholeChars(body, enc)
+        return enc == .utf8 ? (utf8Text(body, cut: cut) ?? String(decoding: body, as: UTF8.self), enc) : wholeChars(body, enc).map { ($0, enc) }
     }
-    if let enc = utf16Order(data), let s = wholeChars(data, enc) { return s }
+    if let enc = utf16Order(data), let s = wholeChars(data, enc) { return (s, enc) }
     if hasNUL(data) { return nil }
-    if let s = utf8Text(data, cut: cut) { return s }
+    if let s = utf8Text(data, cut: cut) { return (s, .utf8) }
     var head = data.prefix(kEncodingSniffBytes)
     // A long ASCII preamble (a CSV's ids, a log's first hours) says nothing about the code page: judge from the line it ends on.
     if !head.contains(where: { $0 >= 0x80 }), let first = data.firstIndex(where: { $0 >= 0x80 }) {
@@ -214,7 +214,7 @@ func decodeText(_ data: Data, cut: Bool) -> String? {
     } }.max { ($0.1, $0.2) < ($1.1, $1.2) }
     // Few high bytes must all read as text: a PDF's first 8 KB can be NUL-free ASCII plus its 4-byte `%âãÏÓ` marker.
     guard let best, high < 16 ? best.1 >= high : best.1 * 2 >= high else { return nil }
-    return wholeChars(data, best.0)
+    return wholeChars(data, best.0).map { ($0, best.0) }
 }
 
 /// A full sniff window may end mid-character: one byte off.
