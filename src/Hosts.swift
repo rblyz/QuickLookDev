@@ -56,7 +56,7 @@ final class ImageHost: NSView, Zoomable {
     private let iv = NSImageView()
     private let doc = NSView()   // scroll document: iv sits in it turned — Rotate is geometry, pixels are never copied
     let scroll: ZoomScroll
-    private var natural = CGSize.zero                     // image pixels as shown (EXIF applied), before our turns
+    private var natural = CGSize.zero                     // image pixels before our turns (EXIF by NSImage, or in turns)
     private var axis: NSUserInterfaceLayoutOrientation?   // long image: the side it scrolls along; nil = fit whole
     private var turns = 0
     private var pixels: CGSize { turns % 2 == 0 ? natural : CGSize(width: natural.height, height: natural.width) }
@@ -70,7 +70,7 @@ final class ImageHost: NSView, Zoomable {
     private var nextAnalysis: (image: NSImage, onText: @MainActor () -> Void)?
 
     override init(frame: NSRect) {
-        iv.imageScaling = .scaleProportionallyUpOrDown
+        iv.imageScaling = .scaleProportionallyDown   // never past its own size: a small image shows as it is, zoom enlarges
         liveText.trackingImageView = iv
         liveText.preferredInteractionTypes = .textSelection
         iv.addSubview(liveText)
@@ -89,21 +89,18 @@ final class ImageHost: NSView, Zoomable {
         scroll.magnification = 1; scrollToStart()   // long image: back to fit-side at its start, not fit-whole
     }
 
-    /// `pixels`: the image's size as shown (imagePixels — its header, which the caller titles with too). false = too
-    /// many pixels to decode whole (a decompression bomb: gigabytes): nothing is shown until the caller hands show(_:)
-    /// a subsampled copy. `onText` fires once the image turns out to hold selectable text.
-    func load(_ url: URL, pixels: CGSize?, onText: @escaping @MainActor () -> Void) -> Bool {
+    /// `pixels`: the image's size as shown (imageHeader, which the caller titles with too). `lazy` false: too big to
+    /// decode on the main thread as it's drawn — nothing shows until the caller hands show(_:) the copy it decoded
+    /// off-main. `onText` fires once the image turns out to hold selectable text.
+    func load(_ url: URL, pixels: CGSize, lazy: Bool, onText: @escaping @MainActor () -> Void) {
         turns = 0
-        natural = pixels ?? .zero
-        let huge = natural.width * natural.height > kMaxImagePixels
-        let image = huge ? nil : NSImage(byReferencing: url)   // instant display (lazy decode)
+        natural = pixels
+        let image = lazy ? NSImage(byReferencing: url) : nil   // instant display (lazy decode)
         iv.image = image
         scroll.resetZoom()
         refit()
         dropText()
-        guard let image else { return false }
-        if ImageAnalyzer.isSupported { analyze(image, onText) }
-        return true
+        if let image, ImageAnalyzer.isSupported { analyze(image, onText) }
     }
 
     private func analyze(_ image: NSImage, _ onText: @escaping @MainActor () -> Void) {
@@ -122,11 +119,15 @@ final class ImageHost: NSView, Zoomable {
         }
     }
 
-    /// A huge image's subsampled copy (see load), decoded on its first draw — shown without Live Text.
-    func show(_ image: CGImage) {
-        iv.image = NSImage(cgImage: image, size: .zero)
+    /// A big image decoded off-main (see load), turned `turns` quarters for its EXIF orientation. `onText` nil: a
+    /// subsampled copy, shown without Live Text.
+    func show(_ image: CGImage, turns: Int, onText: (@MainActor () -> Void)?) {
+        let shown = NSImage(cgImage: image, size: .zero)
+        iv.image = shown
         natural = CGSize(width: image.width, height: image.height)
+        self.turns = turns
         refit()
+        if let onText, ImageAnalyzer.isSupported { analyze(shown, onText) }
     }
 
     /// Drop the image once the host leaves the screen.
@@ -147,13 +148,11 @@ final class ImageHost: NSView, Zoomable {
         !liveText.hasInteractiveItem(at: liveText.convert(e.locationInWindow, from: nil))
     }
 
-    /// Fit mode from the displayed size: an image kLongImageRatio× longer than the panel's aspect would
-    /// shrink to a sliver whole, so it is fitted across and scrolled along instead.
+    /// Fit mode from the displayed shape: an image past kLongImageTall / kLongImageWide would shrink to a sliver
+    /// whole, so it is fitted across and scrolled along instead.
     private func refit() {
-        let clip = scroll.contentView.frame.size
-        let r = min(pixels.width, pixels.height, clip.width, clip.height) > 0
-            ? (pixels.height / pixels.width) / (clip.height / clip.width) : 1
-        axis = r > kLongImageRatio ? .vertical : 1 / r > kLongImageRatio ? .horizontal : nil
+        let r = min(pixels.width, pixels.height) > 0 ? pixels.height / pixels.width : 1
+        axis = r > kLongImageTall ? .vertical : 1 / r > kLongImageWide ? .horizontal : nil
         fitDocument()
         scrollToStart()
     }

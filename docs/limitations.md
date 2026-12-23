@@ -27,13 +27,15 @@ installed parts live: [files-and-layout.md](files-and-layout.md).
   Thai, Chinese (GBK, Big5), Japanese (Shift_JIS, EUC-JP), Korean — picked by which
   reading looks most like text. Checked on one sample per code page; a short file
   with few non-ASCII letters can still be read in a wrong one.
-- **Images: long ones scroll, they don't shrink.** An image more than 3× taller
-  (wider) than the panel's aspect is fitted to the panel width (height), top-
+- **Images: long ones scroll, they don't shrink.** An image taller than 2.4:1
+  (wider than 3.75:1) is fitted to the panel width (height), top-
   (left-) aligned, never enlarged past one image pixel per screen pixel, and
   scrolled with two fingers; double-click returns to that fit. The panel keeps
-  its usual size. Every image up to 200 MP is decoded in full for display; a bigger
-  one at a half, a quarter or an eighth of its sides (past that, the info card),
-  without Live Text and without its EXIF orientation. **Rotate** turns the view,
+  its usual size. Every image up to 200 MP (100 MP at 16 bits a channel) is decoded in
+  full for display; a bigger one at a half, a quarter or an eighth of its sides (past
+  that, or one ImageIO can't read, the info card), without Live Text. Past 120 MB of
+  decode an image is decoded off the main thread before it shows. An image smaller than
+  the panel shows at its own size, not stretched. **Rotate** turns the view,
   it makes no rotated copy of the bitmap.
 - **Folder sizes fill in.** The item count and date show at once; the size
   follows: the last size seen for that folder this session, or a growing lower

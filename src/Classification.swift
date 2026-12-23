@@ -86,26 +86,49 @@ func prettyJSON(_ s: String) -> String? {
     return str
 }
 
-/// Image pixel size as displayed (EXIF orientation 5–8 swaps the sides), from metadata — no decode.
-/// nil for SVG/corrupt.
-func imagePixels(_ url: URL) -> CGSize? {
+/// Image header, no decode: the pixel size as displayed (EXIF orientation 5–8 swaps the sides), the bytes a whole
+/// decode takes (4 a pixel, 8 at 16 bits a channel, 16 for float — EXR), the orientation, and whether it has frames
+/// (an animated GIF). nil for SVG, a corrupt file or one ImageIO won't read (a PNG of several hundred MP).
+func imageHeader(_ url: URL) -> (pixels: CGSize, bytes: CGFloat, orientation: Int, animated: Bool)? {
     guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
           let w = props[kCGImagePropertyPixelWidth] as? Int,
           let h = props[kCGImagePropertyPixelHeight] as? Int else { return nil }
-    return (props[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+    let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+    let perPixel: CGFloat = props[kCGImagePropertyIsFloat] as? Bool == true ? 16 : (props[kCGImagePropertyDepth] as? Int ?? 8) > 8 ? 8 : 4
+    return (orientation >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h), CGFloat(w * h) * perPixel, orientation,
+            CGImageSourceGetCount(src) > 1)
 }
 
-/// Decompression-bomb guard: an image of `pixels` past kMaxImagePixels decoded by ImageIO at 1/2, 1/4 or 1/8 of its
-/// sides, whichever first fits under it — the decode itself is that small. A thumbnail decoded the whole PNG first
-/// (680 MB peak for a 115 MP page) and then a CoreAnimation copy came on top. nil past 1/8: the info card. The EXIF
-/// orientation isn't applied (a turned photo past 200 MP doesn't come up).
-func subsampledImage(_ url: URL, _ pixels: CGSize) -> CGImage? {
-    guard let factor = [2, 4, 8].first(where: { pixels.width * pixels.height / CGFloat($0 * $0) <= kMaxImagePixels }),
+/// An image past kLazyImageBytes, decoded here — off-main, into ImageIO's own buffer, which the layer draws from: one
+/// copy, and the main thread isn't held. Whole up to kMaxImageBytes; past it at 1/2, 1/4 or 1/8 of its sides, the
+/// first that fits (decompression-bomb guard — for PNG, JPEG, HEIC and TIFF the decode itself is that small: 231 MP
+/// at 1/2, 233 MB). `turns`: the quarter turns its EXIF orientation asks for, left to the view. nil → the card.
+func decodedImage(_ url: URL, _ header: (pixels: CGSize, bytes: CGFloat, orientation: Int, animated: Bool))
+    -> (image: CGImage, turns: Int, whole: Bool)? {
+    guard let factor = [1, 2, 4, 8].first(where: { header.bytes / CGFloat($0 * $0) <= kMaxImageBytes }),
           let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    // Decoded on first draw and cached: one copy (115 MP at 1/2 — 136 MB peak). Decoding it here, off-main
-    // (ShouldCacheImmediately), left a second copy on that draw: 246 MB.
-    return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceSubsampleFactor: factor] as CFDictionary)
+    let rawWidth = Int(header.orientation >= 5 ? header.pixels.height : header.pixels.width)
+    // Whether the format honours the factor is read off an undecoded image first — a format that ignores it would
+    // decode whole right here — from a source of its own: ImageIO hands the same source's lazy copy back again.
+    if let turns = [1: 0, 3: 2, 6: 1, 8: 3][header.orientation],
+       factor == 1 || CGImageSourceCreateWithURL(url as CFURL, nil)
+           .flatMap({ CGImageSourceCreateImageAtIndex($0, 0, [kCGImageSourceSubsampleFactor: factor] as CFDictionary) })
+           .map({ $0.width < rawWidth }) == true,
+       let image = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceSubsampleFactor: factor,
+                                                            kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
+        return (image, turns, factor == 1)
+    }
+    // Formats that ignore the factor (BMP, GIF, TGA, WebP, EXR…) and mirrored orientations: the thumbnail, which
+    // decodes the whole image first and lands in memory of ours that the layer copies — two copies, half the budget each.
+    guard header.bytes <= kMaxWholeDecodeBytes,
+          let f = [1, 2, 4, 8].first(where: { header.bytes / CGFloat($0 * $0) <= kMaxImageBytes / 2 }),
+          let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: Int(max(header.pixels.width, header.pixels.height)) / f,
+          ] as CFDictionary) else { return nil }
+    return (thumb, 0, f == 1)
 }
 
 /// The file's first `n` bytes (fewer if it's shorter); nil if it can't be read. read(upToCount:) throws where
@@ -384,15 +407,14 @@ private func kindByName(_ path: String) -> HostKind {
 // MARK: - Panel sizing (general principle: panel sized to content, a share of the screen it opens on)
 
 /// The panel for a content type, as a share of the screen's work area: a 13" laptop and a 27" display both get room,
-/// capped where more width only stretches lines. Folder and generic (the info card) — the compact card.
+/// capped where more width only stretches lines. Folder and generic (the info card) — the compact card; an archive's
+/// listing — narrower.
 func panelSize(_ kind: HostKind, _ visible: NSSize) -> NSSize {
     let share: (w: CGFloat, h: CGFloat, maxW: CGFloat)
     switch kind {
     case .folder, .generic: return InfoCardHost.cardSize
     case .archive:          share = (0.4, 0.7, 760)     // a list: name, size
-    case .office, .table:   share = (0.8, 0.85, 1800)   // 16:9 slides + their rail, wide grids
-    case .image, .av, .svg: share = (0.7, 0.85, 1700)
-    default:                share = (0.6, 0.85, 1150)   // code, prose, pages: a readable line
+    default:                share = (0.7, 0.85, 1400)   // one size for all content: arrowing through a folder doesn't jump
     }
     return NSSize(width: min(visible.width * share.w, share.maxW).rounded(), height: (visible.height * share.h).rounded())
 }

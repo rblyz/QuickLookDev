@@ -48,15 +48,22 @@ let kMaxSvgBytes = 32_000_000
 let kMaxInflate = 512 << 20
 // Grid width cap (xlsx/xls/csv): every row is padded to the widest one, so one far cell would multiply the HTML.
 let kMaxGridCols = 512
-// Up to this an image is decoded whole: a 2880-px-wide page screenshot 69000 px long, 800 MB. Past it, at a half,
-// a quarter or an eighth of its sides, decoded that small (a 30000² PNG would be 3.6 GB whole).
-let kMaxImagePixels: CGFloat = 200_000_000
+// Up to this an image is decoded whole: 200 MP at 8 bits a channel (a 2880-px-wide page 69000 px long), 100 MP at 16.
+// Past it, at a half, a quarter or an eighth of its sides (a 30000² PNG would be 3.6 GB whole).
+let kMaxImageBytes: CGFloat = 800_000_000
+// Up to this an image decodes on the main thread as it's first drawn (NSImage keeps GIF animation, the EXIF turn and
+// the file's DPI); past it, off-main first: a 115 MP page held the main thread 0.24 s, a 231 MP one at 1/2 0.5 s.
+let kLazyImageBytes: CGFloat = 120_000_000
+// A format that ignores the subsample factor (BMP, GIF, TGA, WebP, EXR…) decodes whole before it's scaled: past
+// this its preview is the card, not a multi-GB decode.
+let kMaxWholeDecodeBytes: CGFloat = 2_000_000_000
 // xlsx that compresses small but expands huge (dense repetitive data): gate on the UNCOMPRESSED
 // worksheet+sharedStrings size (from the zip directory, no extraction) so the parse can't blow up.
 let kMaxXlsxUncompressed = 120_000_000   // 120 MB
-// Image this many times taller (wider) than the panel's aspect is fitted to the panel width (height) and
-// scrolled, not shrunk whole to a strip: 900×720 panel → taller than 2.4:1 (a 9:19.5 phone shot stays whole).
-let kLongImageRatio: CGFloat = 3
+// An image taller than 2.4:1 (wider than 3.75:1) is fitted across the panel and scrolled, not shrunk whole to a strip;
+// a 9:19.5 phone shot stays whole. The image's own shape, not against the panel's: that one changes with the screen.
+let kLongImageTall: CGFloat = 2.4
+let kLongImageWide: CGFloat = 3.75
 // Up to this many files selected (no folders) → the first one, ←/→ through the rest; more → one card counting them.
 let kBrowseLimit = 10
 // Folder card shows the running sum ("> 12 GB") this often while it walks; the walk has no time cap,

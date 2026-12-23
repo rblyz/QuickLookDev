@@ -409,13 +409,18 @@ import WebKit
                 self.ocrSource = OCRSource(sourcePath, gen)   // read from onSettled, once the first page is laid out
             })
         case .image:
+            // The header, read once: the title's W×H, the host's fit, whether it decodes whole. Unreadable → the card.
+            guard let header = imageHeader(url) else { showGenericCard(sourcePath, url); break }
             mount(imageHost)
-            let px = imagePixels(url)   // the header, read once: the title's W×H and the host's fit
-            if let px { setTitle(name, "\(Int(px.width))×\(Int(px.height))") }
+            setTitle(name, "\(Int(header.pixels.width))×\(Int(header.pixels.height))")
             // Text found → Cmd+A/Cmd+C over the panel go to the image, not to Finder.
-            if !imageHost.load(url, pixels: px, onText: { tapState.withLock { $0.selectsAll = true; $0.copies = true } }) {
-                // Too many pixels to decode whole: a subsampled copy (nil → the card, as for any loader).
-                loadAsync(sourcePath, { px.flatMap { subsampledImage(url, $0) } }, { self.imageHost.show($0) })
+            let onText: @MainActor () -> Void = { tapState.withLock { $0.selectsAll = true; $0.copies = true } }
+            let lazy = header.bytes <= kLazyImageBytes || header.animated && header.bytes <= kMaxImageBytes
+            imageHost.load(url, pixels: header.pixels, lazy: lazy, onText: onText)
+            if !lazy {   // decoded off-main (nil → the card, as for any loader)
+                loadAsync(sourcePath, { decodedImage(url, header) }, {
+                    self.imageHost.show($0.image, turns: $0.turns, onText: $0.whole ? onText : nil)
+                })
             }
         case .text:   // code/text/json — read OFF-main, highlighted inside the page shell
             mount(textWebHost); textWebHost.wait()

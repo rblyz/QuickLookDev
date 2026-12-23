@@ -68,7 +68,7 @@ The tree without extracting: each folder folds to one line with its file count a
 
 A full-page screenshot — here 2880×11452 — fits the panel's width, sharp, and scrolls with two fingers. Quick Look shrinks the whole page into a narrow strip where no text can be read.
 
-What you zoom into is the real image, not a reduced copy: every pixel up to 200 MP is decoded. Quick Look keeps a copy far below the file's resolution — 24 MB for a 115 MP page whose pixels take 460 MB. The full image is decoded only while it's on screen: closing the panel gives the memory back within seconds.
+What you zoom into is the real image, not a reduced copy: every pixel up to 200 MP (100 MP at 16 bits a channel) is decoded. Quick Look keeps a copy far below the file's resolution — 24 MB for a 115 MP page whose pixels take 460 MB. The full image is decoded only while it's on screen: closing the panel gives the memory back within seconds.
 
 ![A full-page screenshot in Quick Look and in QuickLookDev](docs/screenshots/long-screenshot.png)
 
