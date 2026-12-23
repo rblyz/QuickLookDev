@@ -12,6 +12,7 @@
 - **Markdown out of the box** — headings, tables, highlighted code; no separate Markdown extension to install
 - **Notebooks, dotfiles, `.bak` copies, archives** — the content, where Quick Look shows a bare icon
 - **Text recognition beyond images** — Apple's Live Text covers images; QuickLookDev also gives scanned PDF pages a text layer, even pages scanned upside down or sideways
+- **Long screenshots stay readable** — a full-page capture fits the panel's width and scrolls, instead of shrinking into a strip too small to read; zoom shows the real pixels, not a reduced copy
 - **Russian and other legacy encodings** — a Windows-1251 or KOI8-R file reads as Russian, not as mojibake; Greek, Hebrew, Arabic, Thai, Chinese, Japanese and Korean code pages too
 - **Finder keeps focus** — arrow keys keep walking the list and the preview follows; text is selectable and copyable in every preview
 - **The details in the title** — line count, image pixels, pages, slides, icon sizes, duration; and where a download came from
@@ -62,6 +63,14 @@ Cells with rendered markdown, highlighted code and their outputs: stdout, HTML t
 The tree without extracting: each folder folds to one line with its file count and size and unfolds on a click. A strip under the title names the site and the app a download came from, with a link to the page.
 
 ![A zip in Quick Look and in QuickLookDev](docs/screenshots/archive.png)
+
+### Long screenshots, readable
+
+A full-page screenshot — here 2880×11452 — fits the panel's width, sharp, and scrolls with two fingers. Quick Look shrinks the whole page into a narrow strip where no text can be read.
+
+What you zoom into is the real image, not a reduced copy: every pixel up to 200 MP is decoded. Quick Look keeps a copy far below the file's resolution — 24 MB for a 115 MP page whose pixels take 460 MB. The full image is decoded only while it's on screen: closing the panel gives the memory back within seconds.
+
+![A full-page screenshot in Quick Look and in QuickLookDev](docs/screenshots/long-screenshot.png)
 
 ### Every icon size
 
@@ -118,7 +127,6 @@ What is rendered here, what is handed to native Quick Look and why, and where th
 | **Copy from any preview** | with the cursor over the preview: select with the mouse or `Cmd+A`, copy with `Cmd+C` — code, documents, spreadsheets, slides, PDFs, text in images |
 | **Wrap toggle** | for code and text, in the title bar, remembered |
 | **Zoom and rotate** | pinch or `Cmd`+scroll, double-click to reset; a two-finger rotate turns images, video and PDFs a quarter per gesture |
-| **Long screenshots** | fitted to the panel's width and scrolled, not shrunk to a thin strip |
 | **Toolbar** | Open with…, copy the file, copy its path, open in Telegram |
 
 ## Safe by default
