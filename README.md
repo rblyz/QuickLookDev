@@ -1,12 +1,20 @@
 # QuickLookDev
 
-A Quick Look replacement for macOS developers: press Space in Finder to preview code with highlighting, Markdown, notebooks, Office files, PDFs with OCR, archives, icons and dotfiles.
-
-**Finder keeps focus.** Arrow keys keep walking the file list, the preview follows, and the text in it is selectable and copyable.
+**Quick Look for code on Mac** — view `.ts` TypeScript files, Markdown, JSON, YAML, Jupyter notebooks and dotfiles with the spacebar in Finder. One app replaces the spacebar preview for every file: no Quick Look plugins to collect.
 
 > macOS maps `.ts` to the MPEG transport-stream type, so Quick Look shows an icon instead of your TypeScript — and that mapping can't be overridden. Markdown shows as raw `#` and `**`, notebooks and dotfiles get a bare icon, archives can't be looked into. QuickLookDev takes over the spacebar and renders every file itself.
 
 ![TypeScript in Quick Look and in QuickLookDev](docs/screenshots/typescript.png)
+
+## Why it beats stock Quick Look
+
+- **TypeScript `.ts` / `.mts`** — the source with highlighting and line numbers, not a bare icon
+- **Markdown out of the box** — headings, tables, highlighted code; no separate Markdown extension to install
+- **Notebooks, dotfiles, `.bak` copies, archives** — the content, where Quick Look shows a bare icon
+- **Text recognition beyond images** — Apple's Live Text covers images; QuickLookDev also gives scanned PDF pages a text layer, even pages scanned upside down or sideways
+- **Russian and other legacy encodings** — a Windows-1251 or KOI8-R file reads as Russian, not as mojibake; Greek, Hebrew, Arabic, Thai, Chinese, Japanese and Korean code pages too
+- **Finder keeps focus** — arrow keys keep walking the list and the preview follows; text is selectable and copyable in every preview
+- **The details in the title** — line count, image pixels, pages, slides, icon sizes, duration; and where a download came from
 
 ## Install
 
@@ -17,7 +25,7 @@ git clone https://github.com/rblyz/QuickLookDev.git && cd QuickLookDev && ./qlde
 1. macOS asks once for Accessibility: **System Settings → Privacy & Security → Accessibility → QuickLookDev**, turn it on. The daemon waits for the grant and starts within a couple of seconds.
 2. The first time Accessibility can't name the selected file (one an editor has just saved), macOS asks to let QuickLookDev control Finder: **Allow**, then press Space again.
 
-No external apps or dependencies — highlight.js and marked are bundled. It installs as `/Applications/QuickLookDev.app`, a background agent with no Dock icon; the process is `qldev`.
+It builds from source with the Xcode Command Line Tools; nothing else to install — highlight.js and marked are bundled. It installs as `/Applications/QuickLookDev.app`, a background agent with no Dock icon; the process is `qldev`.
 
 To remove it: `./qldev.sh uninstall` first, then delete QuickLookDev from the Accessibility list.
 
@@ -25,9 +33,9 @@ To remove it: `./qldev.sh uninstall` first, then delete QuickLookDev from the Ac
 
 Same file, spacebar in Finder. Stock Quick Look on macOS 26.7 with no third-party Quick Look extensions on the left, QuickLookDev on the right. The full comparison, including where the two are on par: [docs/vs-quick-look.md](docs/vs-quick-look.md).
 
-### Markdown, rendered
+### Markdown, rendered — no plugin needed
 
-Headings, tables and highlighted code blocks instead of raw `#`, `|` and `**`.
+Headings, tables and highlighted code blocks instead of raw `#`, `|` and `**`, out of the box: no separate Quick Look extension to find and install.
 
 ![README.md in Quick Look and in QuickLookDev](docs/screenshots/markdown.png)
 
@@ -61,11 +69,15 @@ The tree without extracting: each folder folds to one line with its file count a
 
 ![An .icns in Quick Look and in QuickLookDev](docs/screenshots/icons.png)
 
-### Text in legacy encodings
+### Russian text, not mojibake
 
-Windows-1251, KOI8-R, UTF-16 without a BOM, Shift_JIS, GBK, Big5 and more are detected and read in their own encoding instead of as mojibake.
+An old `readme.txt` in Windows-1251, KOI8-R or DOS 866 reads as Russian. The encoding is detected per file — UTF-16 without a BOM, Western and Central European, Greek, Turkish, Baltic, Hebrew, Arabic, Vietnamese, Thai, Chinese (GBK, Big5), Japanese (Shift_JIS, EUC-JP) and Korean code pages too.
 
 ![A Windows-1251 text file in Quick Look and in QuickLookDev](docs/screenshots/encoding.png)
+
+### Text in scanned PDFs
+
+Quick Look's Live Text reads images only. QuickLookDev also recognises the text on scanned PDF pages — the pages on screen, about a second a page — so it can be selected and copied line by line. A page scanned upside down or sideways is read too, and the lit Rotate button sets it upright in one click.
 
 ## What it previews
 
@@ -82,7 +94,7 @@ Windows-1251, KOI8-R, UTF-16 without a BOM, Shift_JIS, GBK, Big5 and more are de
 | **CSV / TSV** | a grid with a sticky header |
 | **Archives** `.zip`, `.tar`, `.gz`, `.7z`, … | a file tree with sizes, folders folded |
 | **Property lists** `.plist`, `.mobileprovision` | binary or CMS-wrapped plists as readable, highlighted XML |
-| **PDF** | page rail, pinch zoom, rotate; scanned pages get an OCR text layer |
+| **PDF** | page rail, pinch zoom, rotate; scanned pages get a text layer (OCR) |
 | **Images** | rotate, pinch zoom, animated GIFs, long screenshots scroll, Live Text |
 | **Icons** `.ico`, `.icns`, `.cur` | every size up to 256×256 side by side; larger ones listed |
 | **SVG** | drawn as a browser draws it; its scripts don't run |
@@ -91,24 +103,29 @@ Windows-1251, KOI8-R, UTF-16 without a BOM, Shift_JIS, GBK, Big5 and more are de
 | **Folders** | size on disk, item count, hidden items |
 | Everything else | the native Quick Look view inside the panel (iWork, …) |
 
-The title bar shows a counter per type: `name | 42` lines, files in an archive, pages, slides, `1920×1080`, icon sizes, `3:45`.
-
 What is rendered here, what is handed to native Quick Look and why, and where the installed parts live: [docs/files-and-layout.md](docs/files-and-layout.md).
 
-## Built for the keyboard
+## Small things that add up
 
-- **Finder never loses focus** — the panel never activates, so `↑`/`↓` keep walking the list and the preview follows, without a click
-- **A few files selected** — up to 10: `←`/`→` page through just those, the title says `2 of 5 · name`
-- **Many files, or files with folders** — one card counting them: `327 files, 36 folders`, the biggest kinds, the summed size, the date range
-- **Copy from any preview** — select with the mouse or `Cmd+A`, copy with `Cmd+C`, in code, documents, spreadsheets, slides, PDFs and text in images
-- **Zoom and rotate** — pinch or `Cmd`+scroll, double-click to reset; a two-finger rotate turns images, video and PDFs a quarter per gesture
-- **Toolbar** — Open with…, copy the file or its path, share
+| | |
+|---|---|
+| **Counters in the title** | `rateLimiter.ts \| 36` lines, `express-master.zip \| 216` files, pages of a PDF or Word file, slides, `1920×1080` for an image, `7 sizes` for an icon, `3:45` for audio and video |
+| **Where a download came from** | a strip under the title: the app that saved it, the date and the site, with a link to the page |
+| **Finder keeps focus** | the panel never activates, so `↑`/`↓` keep walking the list and the preview follows, without a click |
+| **A few files selected** | up to 10: `←`/`→` page through just those, the title says `2 of 5 · name` |
+| **Many files, or files with folders** | one card counting them: `327 files, 36 folders`, the biggest kinds, the summed size, the date range |
+| **Folders** | size on disk, filling in as it's summed; how many hidden items, with the ⇧⌘. shortcut that shows them |
+| **Copy from any preview** | with the cursor over the preview: select with the mouse or `Cmd+A`, copy with `Cmd+C` — code, documents, spreadsheets, slides, PDFs, text in images |
+| **Wrap toggle** | for code and text, in the title bar, remembered |
+| **Zoom and rotate** | pinch or `Cmd`+scroll, double-click to reset; a two-finger rotate turns images, video and PDFs a quarter per gesture |
+| **Long screenshots** | fitted to the panel's width and scrolled, not shrunk to a thin strip |
+| **Toolbar** | Open with…, copy the file, copy its path, open in Telegram |
 
 ## Safe by default
 
 - **Local only** — it reads the Finder selection and renders local files. No network calls of its own, no telemetry
 - **Generated previews run only their own scripts** — raw HTML inside Markdown or a notebook stays inert, nothing is fetched
-- **HTML pages can't send data out** — fetch/XHR, WebSocket, beacons, popups and forms are blocked; read access is scoped to the page's folder
+- **HTML pages have their sending shut** — fetch/XHR, WebSocket, beacons, popups and forms are blocked; read access is scoped to the page's folder. Remote images, styles and scripts a page references still load
 - **Hostile files get a capped preview or the info card**, never a hang or a crash: zip bombs, cyclic OLE sector chains, huge images, named pipes
 
 The limit for HTML pages and the rest of the security model: [docs/how-it-works.md](docs/how-it-works.md#rendering-and-security).

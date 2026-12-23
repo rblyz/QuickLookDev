@@ -219,8 +219,12 @@ func superseded(_ gen: Int) -> Bool { loadGen.withLock { $0 } != gen }
 let loadQueue = DispatchQueue(label: "qldev.load", qos: .userInitiated)
 // OCR of scanned PDF pages: its own queue, so a long scan never holds up the next file's parse.
 let ocrQueue = DispatchQueue(label: "qldev.ocr", qos: .utility)
-// Code/text word-wrap toggle (title-bar button). Sticky across files; main-thread only.
-@MainActor var codeWrapOn = false
+// Code/text word-wrap toggle (title-bar button). Sticky across files and restarts: kept in the daemon's defaults,
+// which uninstall wipes.
+@MainActor var codeWrapOn: Bool {
+    get { UserDefaults.standard.bool(forKey: "codeWrap") }
+    set { UserDefaults.standard.set(newValue, forKey: "codeWrap") }
+}
 
 // Set once on main before the tap thread starts, never reassigned.
 // Read from the tap thread and main: unsafe only in name — written before either reads, then fixed.

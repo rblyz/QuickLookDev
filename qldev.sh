@@ -134,7 +134,7 @@ uninstall_daemon() {
     rm -f "$PLIST"
     killall qldev 2>/dev/null || true
     rm -f "$HOME/Library/Logs/qldev.log" "$OUT_LOG" "$HOME/Library/Caches/qldev.lock"
-    defaults delete "$LABEL" 2>/dev/null || true   # its preferences: the build that last ran, the player's time display
+    defaults delete "$LABEL" 2>/dev/null || true   # its preferences: the build that last ran, the player's time display, the wrap toggle
     if [ -w "$(dirname "$APP")" ]; then rm -rf "$APP"; else sudo rm -rf "$APP"; fi
     remove_bare_install
     echo "QuickLookDev removed. Now remove it from System Settings → Privacy & Security → Accessibility."
