@@ -96,16 +96,16 @@ func imagePixels(_ url: URL) -> CGSize? {
     return (props[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
 }
 
-/// Decompression-bomb guard: an image of `pixels` past kMaxImagePixels decoded by ImageIO as a copy of at most that
-/// many pixels (EXIF applied, like imagePixels) — a long one keeps its proportions, readable across, not a strip.
-func downsampledImage(_ url: URL, _ pixels: CGSize) -> CGImage? {
-    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-    let side = max(pixels.width, pixels.height) * (kMaxImagePixels / (pixels.width * pixels.height)).squareRoot()
-    return CGImageSourceCreateThumbnailAtIndex(src, 0, [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: Int(side),
-    ] as CFDictionary)
+/// Decompression-bomb guard: an image of `pixels` past kMaxImagePixels decoded by ImageIO at 1/2, 1/4 or 1/8 of its
+/// sides, whichever first fits under it — the decode itself is that small. A thumbnail decoded the whole PNG first
+/// (680 MB peak for a 115 MP page) and then a CoreAnimation copy came on top. nil past 1/8: the info card. The EXIF
+/// orientation isn't applied (a turned photo past 200 MP doesn't come up).
+func subsampledImage(_ url: URL, _ pixels: CGSize) -> CGImage? {
+    guard let factor = [2, 4, 8].first(where: { pixels.width * pixels.height / CGFloat($0 * $0) <= kMaxImagePixels }),
+          let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    // Decoded on first draw and cached: one copy (115 MP at 1/2 — 136 MB peak). Decoding it here, off-main
+    // (ShouldCacheImmediately), left a second copy on that draw: 246 MB.
+    return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceSubsampleFactor: factor] as CFDictionary)
 }
 
 /// The file's first `n` bytes (fewer if it's shorter); nil if it can't be read. read(upToCount:) throws where
@@ -381,29 +381,19 @@ private func kindByName(_ path: String) -> HostKind {
     return textLike ? .text : .generic
 }
 
-// MARK: - Panel sizing (general principle: panel sized to content, clamped to the screen)
+// MARK: - Panel sizing (general principle: panel sized to content, a share of the screen it opens on)
 
-let kDefaultPanelSize = NSSize(width: 900, height: 720)
-// Archive tree — compact list, panel half the default size.
-let kArchivePanelSize = NSSize(width: kDefaultPanelSize.width / 2, height: kDefaultPanelSize.height / 2)
-// office — wider: 16:9 pptx slides (+thumbnail rail) and wide xlsx grids.
-let kOfficePanelSize = NSSize(width: 1180, height: 740)
-
-/// Natural panel size for the content type. Folder and generic (info card by default) —
-/// compact card; everything else — default. The QL upgrade of generic grows the panel to default itself.
-func naturalPanelSize(kind: HostKind) -> NSSize {
+/// The panel for a content type, as a share of the screen's work area: a 13" laptop and a 27" display both get room,
+/// capped where more width only stretches lines. Folder and generic (the info card) — the compact card.
+func panelSize(_ kind: HostKind, _ visible: NSSize) -> NSSize {
+    let share: (w: CGFloat, h: CGFloat, maxW: CGFloat)
     switch kind {
-    // archive starts as a card (instant fallback), grows to default on successful listing.
-    case .folder, .generic, .archive: return InfoCardHost.cardSize
-    case .office:                     return kOfficePanelSize
-    default:                          return kDefaultPanelSize
+    case .folder, .generic: return InfoCardHost.cardSize
+    case .archive:          share = (0.4, 0.7, 760)     // a list: name, size
+    case .office, .table:   share = (0.8, 0.85, 1800)   // 16:9 slides + their rail, wide grids
+    case .image, .av, .svg: share = (0.7, 0.85, 1700)
+    default:                share = (0.6, 0.85, 1150)   // code, prose, pages: a readable line
     }
-}
-
-/// Fit natural into the work area (down only, aspect preserved).
-func fitPanelSize(_ natural: NSSize, _ visible: NSSize) -> NSSize {
-    let scale = min(visible.width * kScreenFill / natural.width,
-                    visible.height * kScreenFill / natural.height, 1.0)
-    return NSSize(width: (natural.width * scale).rounded(), height: (natural.height * scale).rounded())
+    return NSSize(width: min(visible.width * share.w, share.maxW).rounded(), height: (visible.height * share.h).rounded())
 }
 

@@ -31,8 +31,9 @@ installed parts live: [files-and-layout.md](files-and-layout.md).
   (wider) than the panel's aspect is fitted to the panel width (height), top-
   (left-) aligned, never enlarged past one image pixel per screen pixel, and
   scrolled with two fingers; double-click returns to that fit. The panel keeps
-  its usual size. Every image is decoded in full for display — one over 100 MP as a
-  100 MP copy, without Live Text. **Rotate** turns the view,
+  its usual size. Every image up to 200 MP is decoded in full for display; a bigger
+  one at a half, a quarter or an eighth of its sides (past that, the info card),
+  without Live Text and without its EXIF orientation. **Rotate** turns the view,
   it makes no rotated copy of the bitmap.
 - **Folder sizes fill in.** The item count and date show at once; the size
   follows: the last size seen for that folder this session, or a growing lower

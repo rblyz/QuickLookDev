@@ -54,7 +54,7 @@ import WebKit
     private var qlText: String?       // a native QL preview's whole text, when it is a text file — what Cmd+C copies
 
     private init() {
-        guard let v = QLPreviewView(frame: NSRect(origin: .zero, size: kDefaultPanelSize), style: .normal) else {
+        guard let v = QLPreviewView(frame: NSRect(origin: .zero, size: InfoCardHost.cardSize), style: .normal) else {
             fatalError("QLPreviewView returned nil")
         }
         qlView = v
@@ -361,7 +361,7 @@ import WebKit
         supersede(paths.joined(separator: "\n"))
         if case .folders = target { panel.title = "\(paths.count) folders" } else { panel.title = "\(paths.count) items" }
         toolbar.clear()   // Open / Copy act on one file
-        fitPanel(to: InfoCardHost.cardSize)
+        fitPanel(.folder)
         provenanceVC.isHidden = true
         mount(infoCardHost)
         let urls = paths.map { URL(fileURLWithPath: $0) }
@@ -387,7 +387,7 @@ import WebKit
         let ext = fileExt(sourcePath)
         panel.title = name
         toolbar.configure(sourcePath: sourcePath, kind: kind)
-        fitPanel(to: naturalPanelSize(kind: kind))   // window sized to content (folder → card)
+        fitPanel(kind == .archive ? .generic : kind)   // sized to content; an archive opens as its card, its listing grows it
         if kind == .office, ext == "pptx" {          // "name | slides" — docProps, off-main
             sidePath(sourcePath, { ooxmlCount(sourcePath, "Slides") }) { if let n = $0 { self.setTitle(name, "\(n)") } }
         }
@@ -414,8 +414,8 @@ import WebKit
             if let px { setTitle(name, "\(Int(px.width))×\(Int(px.height))") }
             // Text found → Cmd+A/Cmd+C over the panel go to the image, not to Finder.
             if !imageHost.load(url, pixels: px, onText: { tapState.withLock { $0.selectsAll = true; $0.copies = true } }) {
-                // Too many pixels to decode whole: a capped copy, decoded off-main (nil → the card, as for any loader).
-                loadAsync(sourcePath, { px.flatMap { downsampledImage(url, $0) } }, { self.imageHost.show($0) })
+                // Too many pixels to decode whole: a subsampled copy (nil → the card, as for any loader).
+                loadAsync(sourcePath, { px.flatMap { subsampledImage(url, $0) } }, { self.imageHost.show($0) })
             }
         case .text:   // code/text/json — read OFF-main, highlighted inside the page shell
             mount(textWebHost); textWebHost.wait()
@@ -442,7 +442,7 @@ import WebKit
             loadAsync(sourcePath, { archiveToHTML(sourcePath, cancelled: cancelled) }, { result in
                 guard self.activeHost === self.infoCardHost else { return }
                 self.setTitle(name, "\(result.count)")   // entry count from the listing we just parsed (no 2nd tar)
-                self.fitPanel(to: kArchivePanelSize)
+                self.fitPanel(.archive)
                 self.mount(self.textWebHost)
                 self.textWebHost.loadHTML(result.html)
             })
@@ -489,7 +489,7 @@ import WebKit
     /// Info card immediately + upgrade to native QLPreviewView if it has a content thumbnail.
     /// Shared by .generic and every loader that came back empty (HTML-masquerading .xls, unparseable files).
     private func showGenericCard(_ path: String, _ url: URL) {
-        fitPanel(to: InfoCardHost.cardSize)
+        fitPanel(.generic)
         mount(infoCardHost)
         infoCardHost.load([url])
         upgradeToQuickLookIfPreviewable(path, url: url)
@@ -504,7 +504,7 @@ import WebKit
             let text = fileData(path, max: kMaxPreviewBytes).flatMap { decodeText($0, cut: false) }.flatMap { $0.isEmpty ? nil : $0 }
             DispatchQueue.main.async {
                 guard self.stillCurrent(path), self.activeHost === self.infoCardHost else { return }
-                self.fitPanel(to: kDefaultPanelSize)   // the document needs room
+                self.fitPanel(.richtext)   // the document needs room
                 self.mount(self.qlScroll)
                 self.qlText = text   // Cmd+C is ours over a QL preview only when there's text to copy
                 tapState.withLock { $0.copies = text != nil }
@@ -517,9 +517,9 @@ import WebKit
 
     /// Window sized to content type (folder/file card — compact), center is preserved,
     /// clamped to the visible area. The single owner of size/centering.
-    private func fitPanel(to natural: NSSize) {
+    private func fitPanel(_ kind: HostKind) {
         guard let vis = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let content = NSRect(origin: .zero, size: fitPanelSize(natural, vis.size))
+        let content = NSRect(origin: .zero, size: panelSize(kind, vis.size))
         var frame = panel.frameRect(forContentRect: content)
         let c = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
         frame.origin = NSPoint(x: c.x - frame.width / 2, y: c.y - frame.height / 2)

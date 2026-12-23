@@ -29,8 +29,6 @@ let kEmptyGrace: Double = 0.2
 let kRotateGestureDegrees = 25.0
 // Sensitivity of Cmd+scroll zoom.
 let kScrollZoomFactor: CGFloat = 0.06
-// Fraction of the screen's work area the panel is fit into.
-let kScreenFill: CGFloat = 0.9
 // Text preview cap: load the file's first window, not the whole 100 MB (else quickRAMdeath).
 let kMaxPreviewBytes = 1_048_576   // 1 MB
 // How much to read for the "is .txt essentially a table?" sniff (the first lines are enough).
@@ -50,8 +48,9 @@ let kMaxSvgBytes = 32_000_000
 let kMaxInflate = 512 << 20
 // Grid width cap (xlsx/xls/csv): every row is padded to the widest one, so one far cell would multiply the HTML.
 let kMaxGridCols = 512
-// Above this an image is shown as a downsampled copy of this many pixels (a 30000² PNG decodes to 3.6 GB).
-let kMaxImagePixels: CGFloat = 100_000_000
+// Up to this an image is decoded whole: a 2880-px-wide page screenshot 69000 px long, 800 MB. Past it, at a half,
+// a quarter or an eighth of its sides, decoded that small (a 30000² PNG would be 3.6 GB whole).
+let kMaxImagePixels: CGFloat = 200_000_000
 // xlsx that compresses small but expands huge (dense repetitive data): gate on the UNCOMPRESSED
 // worksheet+sharedStrings size (from the zip directory, no extraction) so the parse can't blow up.
 let kMaxXlsxUncompressed = 120_000_000   // 120 MB

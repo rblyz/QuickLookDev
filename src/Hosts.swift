@@ -91,7 +91,7 @@ final class ImageHost: NSView, Zoomable {
 
     /// `pixels`: the image's size as shown (imagePixels — its header, which the caller titles with too). false = too
     /// many pixels to decode whole (a decompression bomb: gigabytes): nothing is shown until the caller hands show(_:)
-    /// a capped copy. `onText` fires once the image turns out to hold selectable text.
+    /// a subsampled copy. `onText` fires once the image turns out to hold selectable text.
     func load(_ url: URL, pixels: CGSize?, onText: @escaping @MainActor () -> Void) -> Bool {
         turns = 0
         natural = pixels ?? .zero
@@ -122,7 +122,7 @@ final class ImageHost: NSView, Zoomable {
         }
     }
 
-    /// A huge image's capped copy (see load), decoded off-main — shown without Live Text.
+    /// A huge image's subsampled copy (see load), decoded on its first draw — shown without Live Text.
     func show(_ image: CGImage) {
         iv.image = NSImage(cgImage: image, size: .zero)
         natural = CGSize(width: image.width, height: image.height)
