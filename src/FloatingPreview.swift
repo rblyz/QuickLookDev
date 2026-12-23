@@ -280,13 +280,6 @@ import WebKit
         }
     }
 
-    /// The source link, if it may be opened: web links only — a WhereFroms xattr is attacker-written and could name
-    /// any URL scheme handler. The Open button shows only for such a link.
-    private func webLink(_ s: String?) -> URL? {
-        guard let s, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
-        return url
-    }
-
     @objc private func openProvenanceLink() {
         guard let url = webLink(provenanceURL) else { return }
         NSWorkspace.shared.open(url)   // user-initiated: open the file's own source in the default browser
@@ -318,7 +311,7 @@ import WebKit
                 self.provenanceLabel.toolTip = payload.tip
                 self.provenanceURL = payload.url
                 // Buttons only when there's a link to act on; Open only for one it may open.
-                self.provenanceOpenBtn?.isHidden = self.webLink(payload.url) == nil
+                self.provenanceOpenBtn?.isHidden = webLink(payload.url) == nil
                 self.provenanceCopyBtn?.isHidden = payload.url == nil
                 self.provenanceVC.isHidden = false
             } else {

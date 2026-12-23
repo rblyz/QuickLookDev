@@ -218,6 +218,13 @@ let kArrowKeys: Set<Int64> = [Int64(kVK_UpArrow), Int64(kVK_DownArrow), kLeftArr
 // take rawValue from the system, get the concrete subtype via NSEvent(cgEvent:).
 let kGestureEventType = UInt32(NSEvent.EventType.gesture.rawValue)
 
+/// A link that may be opened in the default browser: web links only — a WhereFroms xattr or a previewed file is
+/// attacker-written and could name any URL scheme handler (the download strip's Open, a click on a link in a preview).
+func webLink(_ s: String?) -> URL? {
+    guard let s, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+    return url
+}
+
 /// String to the system pasteboard — single entry point (copyActive / copyPath).
 func copyToPasteboard(_ s: String) {
     NSPasteboard.general.clearContents()

@@ -85,14 +85,16 @@ All HTML-rendered previews share one long-lived `WKWebView` (`TextWebHost`):
   Content-Security-Policy with a fresh per-document nonce on our `<script>`s and
   `default-src 'none'`: raw HTML inside a `.md` / `.ipynb` (inline `<script>`,
   `onerror=` handlers, `javascript:` links) stays inert, nothing is fetched
-  (images only from inline `data:`), and links don't navigate. Notebook
+  (images only from inline `data:`), and links don't navigate: a web link a person
+  clicks opens in the default browser. Notebook
   `text/html` outputs that need their own scripts (plotly, bokeh…) therefore
   render inert, and remote images in markdown don't load.
 - **A local `.html` / `.htm` renders as in a browser, but can't send.** Its
   scripts run, and the images, styles, fonts and scripts it references load,
   local or remote. A content rule list blocks `fetch`/XHR, WebSocket,
   `sendBeacon`/`ping` and popups; forms and links can't leave local files, so the
-  page can't swap itself for a remote one either. Read access is limited to the
+  page can't swap itself for a remote one either. A web link a person clicks opens
+  in the default browser — one the page's script clicks doesn't. Read access is limited to the
   file's folder, and WebKit's file-origin rules keep its script from reading the
   bytes of the files next to it. Storage is non-persistent and wiped before every
   page, and a page starts with Web Storage cleared, even of what the page before

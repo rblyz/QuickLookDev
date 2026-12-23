@@ -60,7 +60,7 @@ installed parts live: [files-and-layout.md](files-and-layout.md).
 | presentations | the first 50 slides; pictures past 64 MB of inlined data per deck (each picture counted once) are left out |
 | archives | the first 10 000 entries |
 | notebooks | HTML outputs that need their own scripts (plotly, bokeh) are shown inert; widget views fall back to plain text |
-| markdown, notebooks | links are inert (only `#anchors` work), remote images do not load |
+| markdown, notebooks | a web link opens in the default browser when clicked; links to files and `mailto:` go nowhere; remote images do not load |
 | local `.html` | paths from the site root (`/logo.svg`) do not resolve, as in a browser opening the file |
 
 ## Handed to native Quick Look

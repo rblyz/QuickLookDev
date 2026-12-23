@@ -1124,13 +1124,20 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate, WKScriptMessage
             if self.foreign, let url = self.pendingPage { self.loadWebpage(url) }
         }
         web.configuration.userContentController.addUserScript(unclip)
+        web.configuration.userContentController.addUserScript(linkClicks)
         web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "part")
+        web.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .defaultClient, name: "open")
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The code page asks for part k of its big text. Nothing for a local web page (it may post here too) or a text since replaced.
+    /// "open": a web link clicked (linkClicks) goes to the default browser. "part": the code page asks for part k of its big
+    /// text — nothing for a local web page (it may post that one) or a text since replaced.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        if message.name == "open" {
+            if let url = webLink(message.body as? String) { NSWorkspace.shared.open(url) }
+            return replyHandler(nil, nil)
+        }
         guard !foreign, let parts, let body = message.body as? [String: Any], body["g"] as? Int == partsGen,
               let k = body["k"] as? Int else { return replyHandler(nil, nil) }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -1152,6 +1159,14 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate, WKScriptMessage
     // The store is wiped before every page (loadWebpage), but the page before can still write on its way out (pagehide)
     // — after the wipe. The page we load starts with Web Storage cleared, before its scripts; its own links to sibling
     // pages keep theirs, as in a browser: installed for that one navigation (settle).
+    // A click on a web link opens it in the default browser, as the page can't navigate (decidePolicyFor). Only a person's
+    // click (isTrusted), heard from our isolated world: a page's script can't post here or fake one — that would be a way out.
+    private let linkClicks = WKUserScript(source: """
+        addEventListener('click', e => {
+          const a = e.isTrusted && e.button === 0 && e.target.closest && e.target.closest('a[href]')
+          if (a && /^https?:/i.test(a.href)) { e.preventDefault(); webkit.messageHandlers.open.postMessage(a.href) }
+        }, true)
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient)
     private let clearStorage = WKUserScript(source: "try { localStorage.clear(); sessionStorage.clear() } catch (e) {}",
                                             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
     private var freshPage: WKNavigation?   // the local page loading with clearStorage installed
@@ -1284,6 +1299,7 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate, WKScriptMessage
         freshPage = nil
         web.configuration.userContentController.removeAllUserScripts()
         web.configuration.userContentController.addUserScript(unclip)
+        web.configuration.userContentController.addUserScript(linkClicks)
     }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { settle(navigation) }
 
@@ -1304,14 +1320,15 @@ final class TextWebHost: NSView, Zoomable, WKNavigationDelegate, WKScriptMessage
         settle(navigation)
     }
 
-    /// Our pages only ever load about:blank (+ #anchors) — links in a previewed file stay inert and the
-    /// shell can't be navigated out from under us. A local web page stays local (file:/about:).
-    /// The handler's exact SDK type (@MainActor @Sendable): under strict concurrency a plain closure type
-    /// is only a "near match", the method stops being the delegate's and links navigate again.
+    /// Our pages only ever load about:blank (+ #anchors) — a link in a previewed file navigates nowhere (a web link a
+    /// person clicks opens in the browser: linkClicks), not even a relative one, which resolves to about:/name and would
+    /// blank the preview. A local web page stays local (file:). The handler's exact SDK type (@MainActor @Sendable): under
+    /// strict concurrency a plain closure type is only a "near match", the method stops being the delegate's and links
+    /// navigate again.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
-        let scheme = action.request.url?.scheme
-        decisionHandler(scheme == "about" || (foreign && scheme == "file") ? .allow : .cancel)
+        let url = action.request.url, scheme = url?.scheme
+        decisionHandler(url?.absoluteString.hasPrefix("about:blank") == true || (foreign && scheme == "file") ? .allow : .cancel)
     }
 
     func zoomBy(_ delta: CGFloat) { web.pageZoom = max(0.5, min(5, web.pageZoom * (1 + delta))) }
