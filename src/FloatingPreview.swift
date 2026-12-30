@@ -329,7 +329,7 @@ import WebKit
 
     /// `key` (a path, the folders of a summed card, or "" when hidden) becomes what the panel shows: in-flight
     /// parses and side-paths of the previous content drop, and nothing of it keeps playing, holds its PDF or claims
-    /// Cmd+A/Cmd+C (mount claims them anew) — the one reset for present() and hide(). The new load generation.
+    /// Cmd+A/Cmd+C (mount claims them anew) — the one reset for present(), its no-access card and hide(). The new load generation.
     @discardableResult private func supersede(_ key: String, keepPlayer: Bool = false) -> Int {
         currentSourcePath = key
         pdfUpright = nil
@@ -393,12 +393,20 @@ import WebKit
             sidePath(sourcePath, { ooxmlCount(sourcePath, "Slides") }) { if let n = $0 { self.setTitle("\(n)") } }
         }
         setProvenance(sourcePath)                    // "↓ site · app · date" strip for downloaded files
+        // No access to the file, whatever its host → the card saying so; Quick Look would show only its thumbnail.
+        sidePath(sourcePath, { readDenied(sourcePath) }) { hint in
+            guard let hint else { return }
+            self.supersede(sourcePath)   // what its loaders still bring is dropped
+            self.toolbar.configure(sourcePath: sourcePath, kind: .generic)
+            self.fitPanel(.generic)
+            self.mount(self.infoCardHost)
+            self.infoCardHost.load([url], hint: hint)
+        }
 
         switch kind {
         case .av:
             mount(videoScroll)
             videoScroll.resetZoom()
-            playerView.frame = videoScroll.contentView.bounds
             videoTurns = 0
             let asset = mediaAsset(url)   // one parse of the file: the player, the artwork probe and Rotate share it
             player.replaceCurrentItem(with: AVPlayerItem(asset: asset))   // AVPlayerLayer honors preferredTransform

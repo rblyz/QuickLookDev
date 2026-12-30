@@ -39,6 +39,7 @@ final class ZoomScroll: NSScrollView, Zoomable {
     // leaves content "somewhere in a corner" (we reuse a single documentView).
     func resetZoom() {
         magnification = 1
+        documentView?.frame = NSRect(origin: .zero, size: contentView.bounds.size)   // autoresizing alone keeps the offset of init's zero frame
         contentView.scroll(to: .zero)
         reflectScrolledClipView(contentView)
     }
@@ -603,7 +604,7 @@ final class InfoCardHost: NSView {
     private let nameField = NSTextField(labelWithString: "")
     private let infoField = NSTextField(labelWithString: "")
     private let dateField = NSTextField(labelWithString: "")
-    private let hintField = NSTextField(labelWithString: "")   // what Finder doesn't say: the folder's hidden items
+    private let hintField = NSTextField(labelWithString: "")   // what Finder doesn't say: the folder's hidden items, no access
     private let walkQueue = DispatchQueue(label: "qldev.infocard", qos: .userInitiated)   // one walk at a time
     private let token = OSAllocatedUnfairLock(initialState: 0)   // bumped on main, polled by the walk to stop early
 
@@ -652,14 +653,14 @@ final class InfoCardHost: NSView {
 
     /// Name immediately; type/count/date next (cheap), off-main. A folder's size then fills in while
     /// it is summed (showSize). Several urls = several folders: one card, items and size summed, no date.
-    func load(_ urls: [URL]) {
+    func load(_ urls: [URL], hint: String = "") {
         let tk = token.withLock { $0 += 1; return $0 }
         let live: @Sendable () -> Bool = { [token] in token.withLock { $0 } == tk }
         let url = urls[0], paths = urls.map(\.path), single = urls.count == 1
         // icon(forFiles:) draws a stack of documents even for folders.
         icon.image = single ? NSWorkspace.shared.icon(forFile: url.path) : NSWorkspace.shared.icon(for: .folder)
         nameField.stringValue = single ? url.lastPathComponent : "\(urls.count) folders"
-        infoField.stringValue = " "; dateField.stringValue = " "; hintField.stringValue = ""
+        infoField.stringValue = " "; dateField.stringValue = " "; hintField.stringValue = hint
         walkQueue.async {
             guard live() else { return }   // superseded while queued behind the previous walk
             let show = { (info: String, date: String?) in
@@ -683,6 +684,7 @@ final class InfoCardHost: NSView {
                 show("\(Self.bytes(bytes)) · \(kind)", date)
                 return
             }
+            guard hint.isEmpty else { return show("Folder", date) }   // no access: it would count as empty
             // One read per folder, hidden entries included: the count is what Finder shows, the rest is the hint.
             let entries = urls.flatMap { (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.isHiddenKey])) ?? [] }
             let hidden = entries.filter { (try? $0.resourceValues(forKeys: [.isHiddenKey]).isHidden) ?? false }.count
@@ -978,14 +980,14 @@ private func shellHTML() -> String {
 }
 
 /// A code/text FILE → its text (or, past kMaxPreviewBytes, its parts) + hljs language for showCode + its line count for
-/// the title. Minified JSON pretty-printed.
-func codeSource(_ path: String, cancelled: () -> Bool = { false }) -> (text: String, parts: TextParts?, language: String, lines: Int) {
+/// the title. Minified JSON pretty-printed. nil: unreadable.
+func codeSource(_ path: String, cancelled: () -> Bool = { false }) -> (text: String, parts: TextParts?, language: String, lines: Int)? {
     // No extension: the name says the language (Dockerfile, Makefile, .env) — for highlighting only, its content routed it.
     let name = (path as NSString).lastPathComponent.lowercased()
     let byName = fileExt(path).isEmpty ? kCodeLangByExt[name.hasPrefix(".") ? String(name.dropFirst()) : name] : nil
     let lang = codeLanguage(for: path) ?? byName ?? "plaintext"
     if fileByteSize(path) > kMaxPreviewBytes, let parts = TextParts(path, cancelled: cancelled) { return ("", parts, lang, parts.lines) }
-    var raw = readTextPrefix(path, maxBytes: kMaxPreviewBytes) ?? "(unable to read file as text)"
+    guard var raw = readTextPrefix(path, maxBytes: kMaxPreviewBytes) else { return nil }
     if lang == "json", let pretty = prettyJSON(raw) { raw = pretty }   // jsonc/json5/ndjson won't parse → as-is
     return (raw, nil, lang, lineCount(raw))
 }

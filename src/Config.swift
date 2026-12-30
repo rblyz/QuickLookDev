@@ -93,6 +93,19 @@ func fileByteSize(_ path: String) -> Int {
     return stat(path, &st) == 0 ? Int(st.st_size) : 0
 }
 
+/// Why the file can't be read, as the card's hint; nil: it can, or the reason isn't access. EPERM is macOS privacy (Downloads,
+/// Documents… have a switch in Files & Folders; the Trash, Mail, Safari open only to Full Disk Access; errno doesn't tell
+/// which), EACCES the file's own permissions. May wait for the consent dialog: off-main only.
+func readDenied(_ path: String) -> String? {
+    let fd = open(path, O_RDONLY | O_NONBLOCK)   // a FIFO would hold a blocking open
+    guard fd < 0 else { close(fd); return nil }
+    switch errno {
+    case EPERM: return "No access. Allow QuickLookDev in System Settings →\nPrivacy & Security → Files & Folders or Full Disk Access"
+    case EACCES: return "You don't have permission to read it"
+    default: return nil
+    }
+}
+
 /// The whole file, if it is at most `max` bytes — the RAM gate of every reader that takes a file whole. nil: bigger or unreadable.
 func fileData(_ path: String, max: Int, options: Data.ReadingOptions = []) -> Data? {
     fileByteSize(path) <= max ? try? Data(contentsOf: URL(fileURLWithPath: path), options: options) : nil
@@ -233,7 +246,7 @@ func copyToPasteboard(_ s: String) {
 
 // MARK: - State
 
-// Load generation — bumped on main by every present() / hide(). Superseded async parses check it from
+// Load generation — bumped on main by every present() / hide() and by the no-access card. Superseded async parses check it from
 // loadQueue and bail, so rapid navigation over heavy files doesn't pile up work.
 let loadGen = OSAllocatedUnfairLock(initialState: 0)
 /// Any thread: a newer present() / hide() has replaced load `gen`.
